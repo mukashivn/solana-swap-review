@@ -30,9 +30,12 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# local env files
-.env*.local
+# local env and secret files (whitelist only .env.example)
 .env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
 
 # vercel
 .vercel
@@ -46,3 +49,10 @@ next-env.d.ts
 .eslintcache
 .turbo
 .swc
+# IDE
+/.idea/
+
+# SpecKit & generated specs
+/.specify/
+/.agents/
+/specs/
