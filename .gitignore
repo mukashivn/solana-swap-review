@@ -30,12 +30,13 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# local env and secret files (whitelist only .env.example)
+# Local env and secret files (allow only templates)
 .env
 .env.*
 !.env.example
 .dev.vars
 .dev.vars.*
+!/services/worker/.dev.vars.example
 
 # vercel
 .vercel
@@ -56,3 +57,13 @@ next-env.d.ts
 /.specify/
 /.agents/
 /specs/
+
+# Workspace build and test outputs
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.wrangler/
+playwright-report/
+test-results/
