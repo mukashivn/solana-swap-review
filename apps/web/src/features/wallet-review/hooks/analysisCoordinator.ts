@@ -1,11 +1,16 @@
 import { ApiError } from '../../../lib/api/errors';
+import type { PoolComparison } from '../../../lib/api/client';
 import type { AnalysisResult } from '../types';
 
-export type AnalysisOutcome = { type: 'result'; data: AnalysisResult } | { type: 'error'; error: ApiError };
+type Outcome<T> = { type: 'result'; data: T } | { type: 'error'; error: ApiError };
+export type AnalysisOutcome = Outcome<AnalysisResult>;
 export type Subscription = { detach(): void; readonly started: boolean };
 type Priority = 'detail' | 'review';
-type Consumer = { priority: Priority; settle: (outcome: AnalysisOutcome) => void; isCurrent?: () => boolean; onStart?: () => void };
-type Entry = { id: string; consumers: Set<Consumer>; controller?: AbortController };
+type Options = { fresh?: boolean; isCurrent?: () => boolean; onStart?: () => void };
+type Consumer<T> = Omit<Options, 'fresh'> & { priority: Priority; settle: (outcome: Outcome<T>) => void };
+type Job = { isDetail(): boolean; dispatch(): Promise<void>; cancel(): void };
+type Entry<T> = { consumers: Set<Consumer<T>>; controller?: AbortController; job: Job };
+type Transport<T> = (id: string, signal: AbortSignal) => Promise<T>;
 
 export function safeError(error: unknown): ApiError {
   return error instanceof ApiError ? error : new ApiError('NETWORK_ERROR', 'The request failed.');
@@ -13,65 +18,133 @@ export function safeError(error: unknown): ApiError {
 export function isReusableAnalysis({ analysis }: AnalysisResult): boolean {
   return analysis.status === 'available' || analysis.reason !== 'MARKET_DATA_UNAVAILABLE';
 }
+function isReusableComparison({ comparison }: PoolComparison): boolean {
+  return comparison.status === 'available' || comparison.reason !== 'PEER_DATA_UNAVAILABLE';
+}
 
-// One instance per list generation. Consumers share a transport, not an abort controller.
+// One instance per list generation. Analysis and comparison have distinct entries and cache
+// lifetimes, but their transports compete for the same two slots.
 export class AnalysisCoordinator {
-  private entries = new Map<string, Entry>();
-  private observers = new Set<Consumer['settle']>();
+  private analysis = new Map<string, Entry<AnalysisResult>>();
+  private comparisons = new Map<string, Entry<PoolComparison>>();
+  private comparisonCache = new Map<string, PoolComparison>();
+  private observers = new Set<Consumer<AnalysisResult>['settle']>();
+  private jobs = new Set<Job>();
+  private queue = new Set<Job>();
   private active = 0;
   private scheduled = false;
   private closed = false;
 
-  constructor(private readonly transport: (id: string, signal: AbortSignal) => Promise<AnalysisResult>,
-    private readonly cache: Map<string, AnalysisResult>, private readonly onResult?: (id: string, data: AnalysisResult) => void) {}
+  constructor(private readonly transport: Transport<AnalysisResult>, private readonly cache: Map<string, AnalysisResult>,
+    private readonly onResult?: (id: string, data: AnalysisResult) => void,
+    private readonly comparison?: { generation: number; transport: Transport<PoolComparison> }) {}
 
-  observe(settle: Consumer['settle']): () => void {
+  observe(settle: Consumer<AnalysisResult>['settle']): () => void {
     this.observers.add(settle);
     return () => { this.observers.delete(settle); };
   }
 
-  subscribe(id: string, priority: Priority, settle: Consumer['settle'], options?: { fresh?: boolean; isCurrent?: () => boolean; onStart?: () => void }): Subscription {
+  subscribe(id: string, priority: Priority, settle: Consumer<AnalysisResult>['settle'], options?: Options): Subscription {
+    return this.attach(this.analysis, id, priority, settle, options, this.cache, isReusableAnalysis,
+      signal => this.transport(id, signal), outcome => {
+        for (const observer of this.observers) observer(outcome);
+      }, data => this.onResult?.(id, data));
+  }
+
+  private comparisonKey(id: string) {
+    return `comparison:${this.comparison?.generation}:${id}`;
+  }
+
+  getComparison(id: string): PoolComparison | undefined {
+    return this.comparisonCache.get(this.comparisonKey(id));
+  }
+
+  subscribeComparison(id: string, settle: Consumer<PoolComparison>['settle'], options?: Options): Subscription {
+    const comparison = this.comparison;
+    if (!comparison) return { started: false, detach() {} };
+    return this.attach(this.comparisons, this.comparisonKey(id), 'detail', settle, options, this.comparisonCache,
+      isReusableComparison, signal => comparison.transport(id, signal));
+  }
+
+  close() {
+    this.closed = true;
+    this.observers.clear();
+    this.comparisonCache.clear();
+    for (const job of this.jobs) job.cancel();
+  }
+
+  private attach<T>(entries: Map<string, Entry<T>>, key: string, priority: Priority,
+    settle: Consumer<T>['settle'], options: Options | undefined, cache: Map<string, T>,
+    isReusable: (data: T) => boolean, transport: (signal: AbortSignal) => Promise<T>,
+    observe?: (outcome: Outcome<T>) => void, onResult?: (data: T) => void): Subscription {
     if (this.closed) return { started: false, detach() {} };
-    let entry = this.entries.get(id);
-    if (!entry && options?.fresh) this.cache.delete(id);
-    const cached = !entry && this.cache.get(id);
-    if (cached && isReusableAnalysis(cached)) {
+    let entry = entries.get(key);
+    if (!entry && options?.fresh) cache.delete(key);
+    const cached = !entry ? cache.get(key) : undefined;
+    if (cached !== undefined && isReusable(cached)) {
       let attached = true;
-      queueMicrotask(() => { if (attached && !this.closed && (options?.isCurrent?.() ?? true)) settle({type:'result', data:cached}); });
+      queueMicrotask(() => { if (attached && !this.closed && (options?.isCurrent?.() ?? true)) settle({ type: 'result', data: cached }); });
       return { started: true, detach() { attached = false; } };
     }
     if (!entry) {
-      entry = { id, consumers: new Set() };
-      this.entries.set(id, entry);
+      const consumers = new Set<Consumer<T>>();
+      const detachEntry = () => {
+        if (entries.get(key) === created) entries.delete(key);
+        this.jobs.delete(job);
+        this.queue.delete(job);
+      };
+      const job: Job = {
+        isDetail: () => [...consumers].some(consumer => consumer.priority === 'detail'),
+        cancel: () => {
+          detachEntry();
+          consumers.clear();
+          created.controller?.abort();
+        },
+        dispatch: async () => {
+          const current = () => {
+            for (const consumer of consumers) if (consumer.isCurrent && !consumer.isCurrent()) consumers.delete(consumer);
+            return consumers.size > 0;
+          };
+          if (!current()) { detachEntry(); return; }
+          const controller = new AbortController();
+          created.controller = controller;
+          for (const consumer of consumers) consumer.onStart?.();
+          let outcome: Outcome<T>;
+          try { outcome = { type: 'result', data: await transport(controller.signal) }; }
+          catch (error) { outcome = { type: 'error', error: safeError(error) }; }
+          detachEntry();
+          if (!controller.signal.aborted && !this.closed && current()) {
+            if (outcome.type === 'result') {
+              if (isReusable(outcome.data)) cache.set(key, outcome.data);
+              onResult?.(outcome.data);
+            }
+            // Notify analysis review before draining queued rows, so a safety stop can detach them first.
+            for (const consumer of consumers) consumer.settle(outcome);
+            observe?.(outcome);
+          }
+          consumers.clear();
+        },
+      };
+      const created: Entry<T> = { consumers, job };
+      entry = created;
+      entries.set(key, entry);
+      this.jobs.add(job);
+      this.queue.add(job);
     }
     const attachedEntry = entry;
     const consumer = { priority, settle, isCurrent: options?.isCurrent, onStart: options?.onStart };
-    entry.consumers.add(consumer);
-    if (entry.controller && options?.onStart) queueMicrotask(() => {
-      if (entry.consumers.has(consumer) && (consumer.isCurrent?.() ?? true)) consumer.onStart?.();
+    attachedEntry.consumers.add(consumer);
+    if (attachedEntry.controller && options?.onStart) queueMicrotask(() => {
+      if (attachedEntry.consumers.has(consumer) && (consumer.isCurrent?.() ?? true)) consumer.onStart?.();
     });
     this.schedule();
     return {
       get started() { return !!attachedEntry.controller; },
       detach: () => {
         attachedEntry.consumers.delete(consumer);
-        if (attachedEntry.consumers.size === 0) this.drop(attachedEntry);
+        if (attachedEntry.consumers.size === 0) attachedEntry.job.cancel();
       },
     };
-  }
-
-  close() {
-    this.closed = true;
-    this.observers.clear();
-    for (const entry of this.entries.values()) {
-      entry.consumers.clear();
-      this.drop(entry);
-    }
-  }
-
-  private drop(entry: Entry) {
-    if (this.entries.get(entry.id) === entry) this.entries.delete(entry.id);
-    entry.controller?.abort();
   }
 
   private schedule() {
@@ -80,39 +153,12 @@ export class AnalysisCoordinator {
     queueMicrotask(() => {
       this.scheduled = false;
       while (!this.closed && this.active < 2) {
-        const queued = [...this.entries.values()].filter(entry => !entry.controller);
-        const next = queued.find(entry => [...entry.consumers].some(c => c.priority === 'detail')) ?? queued[0];
+        const next = [...this.queue].find(job => job.isDetail()) ?? this.queue.values().next().value;
         if (!next) break;
-        for (const consumer of next.consumers) if (consumer.isCurrent && !consumer.isCurrent()) next.consumers.delete(consumer);
-        if (next.consumers.size === 0) this.drop(next);
-        else void this.dispatch(next);
+        this.queue.delete(next);
+        this.active++;
+        void next.dispatch().finally(() => { this.active--; this.schedule(); });
       }
     });
-  }
-
-  private async dispatch(entry: Entry) {
-    const controller = new AbortController();
-    entry.controller = controller;
-    this.active++;
-    for (const consumer of entry.consumers) consumer.onStart?.();
-    let outcome: AnalysisOutcome;
-    try { outcome = { type: 'result', data: await this.transport(entry.id, controller.signal) }; }
-    catch (error) { outcome = { type: 'error', error: safeError(error) }; }
-    this.active--;
-    if (this.entries.get(entry.id) === entry) this.entries.delete(entry.id);
-    if (!controller.signal.aborted && !this.closed) {
-      for (const consumer of entry.consumers) if (consumer.isCurrent && !consumer.isCurrent()) entry.consumers.delete(consumer);
-    }
-    if (entry.consumers.size && !controller.signal.aborted && !this.closed) {
-      if (outcome.type === 'result') {
-        if (isReusableAnalysis(outcome.data)) this.cache.set(entry.id, outcome.data);
-        this.onResult?.(entry.id, outcome.data);
-      }
-      // Notify review before draining queued rows, so a safety stop can detach them first.
-      for (const consumer of entry.consumers) consumer.settle(outcome);
-      for (const observer of this.observers) observer(outcome);
-    }
-    entry.consumers.clear();
-    this.schedule();
   }
 }

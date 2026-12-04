@@ -1,6 +1,6 @@
 import { isAddress } from '../domain/base58';
 import {
-  type MarketDataProvider,
+  type PoolComparisonProvider,
   UpstreamAuthError,
   UpstreamSchemaError,
   UpstreamThrottledError,
@@ -17,7 +17,7 @@ function retryAfterSeconds(header: string | null): number | undefined {
   return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-export function createCoinGeckoProvider(apiKey: string, fetchImpl: typeof fetch = fetch): MarketDataProvider {
+export function createCoinGeckoProvider(apiKey: string, fetchImpl: typeof fetch = fetch): PoolComparisonProvider {
   async function get(url: URL, handlerSignal: AbortSignal): Promise<unknown> {
     if (handlerSignal.aborted) throw new UpstreamTimeoutError();
     const controller = new AbortController();
@@ -75,11 +75,19 @@ export function createCoinGeckoProvider(apiKey: string, fetchImpl: typeof fetch 
       if (cursor) url.searchParams.set('cursor', cursor);
       return get(url, signal);
     },
-    async poolOhlcv(poolAddress, beforeTimestamp, signal) {
-      if (!isAddress(poolAddress) || !Number.isSafeInteger(beforeTimestamp)) throw new UpstreamSchemaError();
+    async tokenPools(baseMint, signal) {
+      if (!isAddress(baseMint)) throw new UpstreamSchemaError();
+      const url = new URL(`${SOLANA_API}/tokens/${baseMint}/pools`);
+      url.searchParams.set('page', '1');
+      url.searchParams.set('include', 'base_token,quote_token,dex');
+      return get(url, signal);
+    },
+    async poolOhlcv(poolAddress, beforeTimestamp, signal, token) {
+      if (!isAddress(poolAddress) || !Number.isSafeInteger(beforeTimestamp) ||
+          (token !== undefined && !isAddress(token))) throw new UpstreamSchemaError();
       const url = new URL(`${SOLANA_API}/pools/${poolAddress}/ohlcv/minute`);
       url.search = new URLSearchParams({
-        aggregate: '1', limit: '12', currency: 'token', token: 'base', include_empty_intervals: 'false',
+        aggregate: '1', limit: '12', currency: 'token', token: token ?? 'base', include_empty_intervals: 'false',
         before_timestamp: String(beforeTimestamp),
       }).toString();
       return get(url, signal);

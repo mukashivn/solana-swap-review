@@ -102,6 +102,7 @@ export default function App() {
             </div>
             {activeTrade && <div className="detail-pane" ref={detailPane}>
               <TradeDetail trade={activeTrade} detail={detail} reviewIssue={review.reviewIssue} onBack={back}
+                poolComparison={review.poolComparisonEnabled ? { state: review.comparison, onCompare: review.compareSelectedTrade } : undefined}
                 onRetry={() => { focusTarget.current = 'detail'; void review.selectTrade(activeTrade, true); }}
                 onRefresh={() => walletAddress && load(walletAddress, true)} />
             </div>}

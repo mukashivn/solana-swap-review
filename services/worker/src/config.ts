@@ -1,5 +1,6 @@
 export interface Env {
   LIVE_ANALYSIS_ENABLED?: string;
+  POOL_COMPARISON_ENABLED?: string;
   COINGECKO_API_KEY?: string;
   COINGECKO_ORIENTATION_VERIFIED?: string;
   ANALYSIS_LIMITER: RateLimit;

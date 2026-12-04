@@ -1,14 +1,12 @@
 import { z } from 'zod';
 import { ApiError, type Handler, type RequestScope } from '../app';
 import { IsolateCache } from '../cache/isolateCache';
-import { isAddress } from '../domain/base58';
-import { buildWalletTrades, normalizeWalletPage, RAW_ROW_LIMIT, TRADE_LIMIT, type WalletTrades, type PoolTrade } from '../domain/normalize';
+import { buildWalletTrades, normalizeWalletPage, walletAddressSchema, RAW_ROW_LIMIT, TRADE_LIMIT, type WalletTrades, type PoolTrade } from '../domain/normalize';
 import {
   type MarketDataProvider, UpstreamAuthError, UpstreamSchemaError, UpstreamThrottledError,
   UpstreamTimeoutError, UpstreamUnavailableError,
 } from '../providers/types';
 
-export const walletAddressSchema = z.custom<string>(isAddress);
 const walletRequestSchema = z.strictObject({ walletAddress: walletAddressSchema });
 
 export function upstreamApiError(error: unknown): ApiError | undefined {

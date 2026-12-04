@@ -4,6 +4,8 @@ import { Icon } from '../../../components/Icons';
 import type { AnalysisResult, LoadState, PoolTrade } from '../types';
 import { formatUtc } from '../utils/formatting';
 import { PriceComparisonCard } from './PriceComparisonCard';
+import { PoolComparisonSection } from './PoolComparisonSection';
+import type { PoolComparisonControl } from './PoolComparisonSection';
 import { ProvenancePanel } from './ProvenancePanel';
 import { StatusBanner } from './StatusBanner';
 import { SwapAmounts } from './TradeList';
@@ -13,12 +15,13 @@ type Props = {
   trade: PoolTrade;
   detail: LoadState<AnalysisResult>;
   reviewIssue?: ReviewOutcome;
+  poolComparison?: PoolComparisonControl;
   onBack: () => void;
   onRefresh: () => void;
   onRetry: () => void;
 };
 
-export function TradeDetail({ trade, detail, reviewIssue, onBack, onRefresh, onRetry }: Props) {
+export function TradeDetail({ trade, detail, reviewIssue, poolComparison, onBack, onRefresh, onRetry }: Props) {
   const displayedTrade = detail.status === 'success' ? detail.data.trade : trade;
   return (
     <section className="trade-detail" aria-labelledby="detail-heading">
@@ -31,7 +34,10 @@ export function TradeDetail({ trade, detail, reviewIssue, onBack, onRefresh, onR
       {detail.status === 'loading' && <StatusBanner state="loading" context="detail" />}
       {detail.status === 'error' && <StatusBanner state="error" error={detail.error} onRetry={onRetry} onRefresh={onRefresh} allowOfflineRetry={reviewIssue?.type === 'error' && reviewIssue.error.code === 'SERVICE_UNAVAILABLE'} />}
       {detail.status === 'success' && (detail.data.analysis.status === 'available'
-        ? <PriceComparisonCard trade={displayedTrade} analysis={detail.data.analysis} />
+        ? <>
+          <PriceComparisonCard trade={displayedTrade} analysis={detail.data.analysis} />
+          {poolComparison && <PoolComparisonSection key={displayedTrade.id} {...poolComparison} trade={displayedTrade} onRefresh={onRefresh} />}
+        </>
         : <UnavailableCard trade={displayedTrade} reason={detail.data.analysis.reason} />)}
       {detail.status === 'idle' && reviewIssue && <div className="status-banner">
         <div><p>{reviewOutcomeLabel(reviewIssue)}</p>

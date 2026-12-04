@@ -146,6 +146,19 @@
 .methodology[open] .disclosure-icon { rotate: 180deg; }
 .methodology-body { display: grid; gap: .55rem; font-size: .875rem; }
 
+.pool-comparison { display: grid; gap: .75rem; }
+.pool-comparison > h2 { font-weight: 700; font-size: 1.1rem; scroll-margin-top: calc(var(--header-height) + 3.5rem); }
+.pool-comparison-action { display: grid; justify-items: start; gap: .55rem; }
+.pool-comparison-action .button:disabled { opacity: .65; }
+.pool-comparison-prices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); margin-top: 0; }
+.pool-comparison-prices dd:not(.mono) { font-size: .875rem; }
+.pool-comparison-context { display: grid; gap: .55rem; }
+.pool-comparison-context dt { font-size: .875rem; color: var(--color-on-surface-variant); }
+.pool-comparison-evidence { margin: 0; }
+.pool-comparison-evidence dd:last-child { min-height: auto; }
+.pool-comparison-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.pool-comparison .methodology { margin-top: 0; }
+
 .provenance-heading, .provenance-heading h2 { display: flex; align-items: center; gap: .5rem; }
 .provenance-heading { justify-content: space-between; flex-wrap: wrap; }
 .provenance-heading h2, .status-banner h2 { font-weight: 700; font-size: 1.1rem; }
