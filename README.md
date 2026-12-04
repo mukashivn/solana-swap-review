@@ -15,12 +15,23 @@ npm run typecheck
 npm test
 npm run build
 npx playwright install chromium
-npm run test:e2e
+PLAYWRIGHT_POOL_COMPARISON_MODE=on npm run test:e2e
+PLAYWRIGHT_POOL_COMPARISON_MODE=off npm run test:e2e
 ```
 
 `npm run scan:secrets` checks tracked and unignored files for CoinGecko keys or committed `.dev.vars`/`.env` files (CI runs it too). If `docs/openapi.yaml` changes, run `npm run contract:generate` and include the generated types. Tests use synthetic fixtures only; no API key needed. `npm run preview:worker` serves the compiled SPA and API on one origin. For two-port development, run `npm run dev:worker` and `npm run dev:web` in separate terminals after the first build. Vite proxies `/api` to the Worker.
 
 For optional live local review, copy `services/worker/.dev.vars.example` to `services/worker/.dev.vars` and add your CoinGecko Analyst key there. Copy `apps/web/.env.example` to `apps/web/.env.local` to configure an optional verified public example wallet. Local files are ignored. Never put credentials in `VITE_*`; those values are public in built assets. Both example files are templates, not deployment inputs.
+
+Before release, configure `VITE_EXAMPLE_WALLET_ADDRESS` only with a vetted public address. Verify in live preview that the displayed trades span more than ten minutes and at least one trade has an available prior-close comparison. If the address fails either check, replace it or leave the example unset.
+
+## Same-pair pool comparison (Phase 3)
+
+`POOL_COMPARISON_ENABLED` defaults to `"false"` in the Worker. When off, health omits the feature and comparison requests return 404 without calling CoinGecko. For authorized local or preview verification only, explicitly set `POOL_COMPARISON_ENABLED="true"` in the Worker environment. Live access still requires separate server-side configuration. Playwright tests both flag settings with synthetic data only.
+
+The action compares one trade with the actual pool's prior close and one same-pair peer close for the same minute. It checks up to two eligible peers in current provider order. Results are historical evidence in bps, not executable prices or venue advice.
+
+Do not enable this publicly or merge into the submission branch until Phase 1 Gate G2, Phase 3 live go/no-go, and Gate G2+ pass.
 
 ## CoinGecko integration
 

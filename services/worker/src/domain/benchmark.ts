@@ -14,9 +14,9 @@ const candleSchema = z.tuple([z.number().int(), z.number(), z.number(), z.number
 
 // Amounts and the checked reference have at most 80 characters each. Their
 // product and its difference from the quote fit exactly before division.
-const BenchmarkDecimal = Decimal.clone({ precision: 512 });
+export const BenchmarkDecimal = Decimal.clone({ precision: 512 });
 
-function serializeBenchmarkDecimal(value: Decimal): string | null {
+export function serializeBenchmarkDecimal(value: Decimal): string | null {
   const exact = serializeDecimal(value);
   if (exact !== null) return exact;
   const fractionalPlaces = 80 - Number(value.isNegative()) - Math.max(1, value.e + 1) - 1;

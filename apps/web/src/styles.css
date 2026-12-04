@@ -146,6 +146,19 @@
 .methodology[open] .disclosure-icon { rotate: 180deg; }
 .methodology-body { display: grid; gap: .55rem; font-size: .875rem; }
 
+.pool-comparison { display: grid; gap: .75rem; }
+.pool-comparison > h2 { font-weight: 700; font-size: 1.1rem; scroll-margin-top: calc(var(--header-height) + 3.5rem); }
+.pool-comparison-action { display: grid; justify-items: start; gap: .55rem; }
+.pool-comparison-action .button:disabled { opacity: .65; }
+.pool-comparison-prices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); margin-top: 0; }
+.pool-comparison-prices dd:not(.mono) { font-size: .875rem; }
+.pool-comparison-context { display: grid; gap: .55rem; }
+.pool-comparison-context dt { font-size: .875rem; color: var(--color-on-surface-variant); }
+.pool-comparison-evidence { margin: 0; }
+.pool-comparison-evidence dd:last-child { min-height: auto; }
+.pool-comparison-links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.pool-comparison .methodology { margin-top: 0; }
+
 .provenance-heading, .provenance-heading h2 { display: flex; align-items: center; gap: .5rem; }
 .provenance-heading { justify-content: space-between; flex-wrap: wrap; }
 .provenance-heading h2, .status-banner h2 { font-weight: 700; font-size: 1.1rem; }
@@ -192,3 +205,19 @@
 .mint-copy-list { margin-top: .75rem; color: var(--color-on-surface-variant); font-size: .875rem; }
 .mint-copy-list summary { cursor: pointer; padding-block: .5rem; }
 .mint-copy-list li { margin-block: .25rem; }
+
+.comparison-summary { display: grid; gap: .375rem; padding: .75rem 1rem; overflow-wrap: anywhere; }
+.comparison-hero .gap-value { overflow-wrap: anywhere; }
+
+.recent-review { display: grid; min-width: 0; justify-items: start; gap: .55rem; margin-bottom: 1rem; padding: .85rem; border: 1px solid var(--color-outline-variant); border-radius: .75rem; background: var(--color-surface-container); overflow-wrap: anywhere; }
+.recent-review h2, .recent-review h3 { font-weight: 700; }
+.recent-review progress { accent-color: var(--color-primary); max-width: 100%; }
+.recent-review [aria-disabled='true'] { opacity: .75; }
+.recent-review :is(ol, ul) { width: 100%; display: grid; gap: .5rem; }
+.recent-review ol { list-style: decimal; padding-inline-start: 1.3rem; }
+.review-result { min-width: 0; padding: .6rem; border: 1px solid var(--color-outline-variant); border-radius: .5rem; }
+.review-result p { margin-block: .3rem; }
+.review-open { max-width: 100%; flex-wrap: wrap; justify-content: start; text-align: start; }
+.review-result .explorer-link { display: block; }
+.trade-group { display: grid; gap: .4rem; padding: .45rem; border: 1px solid var(--color-outline-variant); border-radius: .75rem; }
+.trade-group-label { padding-inline: .4rem; font-size: .75rem; font-weight: 700; color: var(--color-on-surface-variant); }

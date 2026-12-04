@@ -1,6 +1,10 @@
 export interface MarketDataProvider {
   walletTrades(walletAddress: string, cursor: string | undefined, signal: AbortSignal): Promise<unknown>;
-  poolOhlcv(poolAddress: string, beforeTimestamp: number, signal: AbortSignal): Promise<unknown>;
+  poolOhlcv(poolAddress: string, beforeTimestamp: number, signal: AbortSignal, token?: string): Promise<unknown>;
+}
+
+export interface PoolComparisonProvider extends MarketDataProvider {
+  tokenPools(baseMint: string, signal: AbortSignal): Promise<unknown>;
 }
 
 export class UpstreamTimeoutError extends Error {

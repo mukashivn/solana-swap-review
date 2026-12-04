@@ -1,8 +1,25 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { analyzePoolTrade, getHealth, listWalletTrades } from '../src/lib/api/client';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
+import { analyzePoolTrade, comparePools, getHealth, listWalletTrades } from '../src/lib/api/client';
 import { ApiError, parseRetryAfter } from '../src/lib/api/errors';
+import type { operations } from '../src/lib/api/schema';
+import { row } from './review-fixtures';
 
 const request = { walletAddress: '11111111111111111111111111111111' };
+const comparisonRequest = { ...request, tradeId: 'opaque/id' };
+const baseMint = 'So11111111111111111111111111111111111111112';
+const quoteMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const comparisonTrade = {
+  ...row(comparisonRequest.tradeId), signature: '1'.repeat(64),
+  tokenIn: { mint: quoteMint, amount: '1' }, tokenOut: { mint: baseMint, amount: '1' },
+};
+const availableComparison = {
+  status: 'available', methodology: 'same_pair_prior_close_v1', direction: 'buy_base',
+  baseMint, quoteMint, referenceAt: '2026-01-01T00:00:00.000Z', executedPrice: '1.01',
+  actualPool: { poolAddress: request.walletAddress, dex: null, close: '1' },
+  peerPool: { poolAddress: baseMint, dex: 'DEX', close: '1.02' },
+  gapVsActualBps: '100', gapVsPeerBps: '-98.0392156862745', poolCloseDiffBps: '-196.078431372549',
+} as const;
+const availableResponse = { trade: comparisonTrade, comparison: availableComparison };
 const upstreamTimeout = {
   error: { code: 'UPSTREAM_TIMEOUT', message: 'Trade lookup timed out.', requestId: 'req-504' },
 };
@@ -37,20 +54,74 @@ describe('browser API client', () => {
     }));
   });
 
-  it('reads health via GET and returns successful JSON', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json({ status: 'ok' }));
+  it('sends only wallet and trade IDs in a relative same-origin comparison POST', async () => {
+    expectTypeOf(comparePools).parameter(0).toEqualTypeOf<
+      operations['comparePools']['requestBody']['content']['application/json']
+    >();
+    expectTypeOf(comparePools).returns.resolves.toEqualTypeOf<
+      operations['comparePools']['responses'][200]['content']['application/json']
+    >();
+    const result = {
+      trade: comparisonTrade,
+      comparison: { status: 'unavailable', reason: 'NO_PEER_POOL' },
+    } satisfies operations['comparePools']['responses'][200]['content']['application/json'];
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(result));
+    vi.stubGlobal('fetch', fetch);
+    const requestWithExtraField = { ...comparisonRequest, poolAddress: 'not-sent' };
+
+    await expect(comparePools(requestWithExtraField)).resolves.toEqual(result);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/pool-comparison', expect.objectContaining({
+      method: 'POST', mode: 'same-origin', redirect: 'error',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(comparisonRequest),
+    }));
+  });
+
+  it('preserves a valid available comparison reply', async () => {
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json(availableResponse)));
+    await expect(comparePools(comparisonRequest)).resolves.toEqual(availableResponse);
+  });
+
+  it.each([
+    ['empty object', {}], ['null body', null],
+    ['missing trade fields', { ...availableResponse, trade: { id: comparisonRequest.tradeId } }],
+    ['wrong trade ID', { ...availableResponse, trade: { ...comparisonTrade, id: 'some-other-row' } }],
+    ['incomplete available', { ...availableResponse, comparison: { status: 'available' } }],
+    ['unknown reason', { ...availableResponse, comparison: { status: 'unavailable', reason: 'BAD' } }],
+    ['invalid timestamp', { ...availableResponse, comparison: { ...availableComparison, referenceAt: 'invalid timestamp' } }],
+    ['invalid mint', { ...availableResponse, comparison: { ...availableComparison, quoteMint: null } }],
+    ['invalid peer close', { ...availableResponse, comparison: {
+      ...availableComparison, peerPool: { ...availableComparison.peerPool, close: 'not a decimal' },
+    } }],
+    ['unsafe exponent', { ...availableResponse, comparison: { ...availableComparison, gapVsPeerBps: '1e1000000000' } }],
+  ] as const)('maps a 200 comparison with %s to INVALID_RESPONSE', async (_, body) => {
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json(body)));
+    await expect(comparePools(comparisonRequest)).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 200 });
+  });
+
+  it.each([
+    { status: 'ok' },
+    { status: 'ok', features: { poolComparison: true } },
+  ] as const)('reads health via GET and preserves optional features: %j', async (health) => {
+    expectTypeOf(getHealth).returns.resolves.toEqualTypeOf<
+      operations['getHealth']['responses'][200]['content']['application/json']
+    >();
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(health));
     vi.stubGlobal('fetch', fetch);
 
-    await expect(getHealth()).resolves.toEqual({ status: 'ok' });
+    await expect(getHealth()).resolves.toEqual(health);
     expect(fetch).toHaveBeenCalledWith('/api/v1/health', expect.objectContaining({ method: 'GET' }));
   });
 
-  it('aborts a stalled request at ten seconds, not before', async () => {
+  it.each([
+    ['wallet', () => listWalletTrades(request)],
+    ['analysis', () => analyzePoolTrade(comparisonRequest)],
+    ['health', () => getHealth()],
+  ] as const)('aborts a stalled %s request at ten seconds, not before', async (_, send) => {
     vi.useFakeTimers();
     const fetch = vi.fn<typeof globalThis.fetch>((_, init) => responseOnAbort(init!.signal!));
     vi.stubGlobal('fetch', fetch);
-    const pending = listWalletTrades(request);
-    const failure = expect(pending).rejects.toMatchObject({ name: 'ApiError', code: 'CLIENT_TIMEOUT' });
+    const failure = expect(send()).rejects.toMatchObject({ name: 'ApiError', code: 'CLIENT_TIMEOUT' });
     const signal = fetch.mock.calls[0]![1]!.signal!;
 
     await vi.advanceTimersByTimeAsync(9_999);
@@ -58,6 +129,35 @@ describe('browser API client', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(signal.aborted).toBe(true);
     await failure;
+  });
+
+  it('aborts a stalled comparison request at twelve seconds, not before', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>((_, init) => responseOnAbort(init!.signal!));
+    vi.stubGlobal('fetch', fetch);
+    const failure = expect(comparePools(comparisonRequest)).rejects.toMatchObject({ code: 'CLIENT_TIMEOUT' });
+    const signal = fetch.mock.calls[0]![1]!.signal!;
+
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal.aborted).toBe(true);
+    await failure;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('propagates the comparison caller’s cancellation reason and clears the safety timer', async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn<typeof globalThis.fetch>((_, init) => responseOnAbort(init!.signal!));
+    vi.stubGlobal('fetch', fetch);
+    const controller = new AbortController();
+    const reason = new Error('stale selection');
+    const failure = expect(comparePools(comparisonRequest, controller.signal)).rejects.toBe(reason);
+
+    controller.abort(reason);
+    expect(fetch.mock.calls[0]![1]!.signal!.reason).toBe(reason);
+    await failure;
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('surfaces the server 504 at eight seconds as UPSTREAM_TIMEOUT', async () => {
@@ -110,12 +210,15 @@ describe('browser API client', () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('preserves the typed rate-limit envelope and retry delay', async () => {
+  it.each([
+    ['wallet', () => listWalletTrades(request)],
+    ['comparison', () => comparePools(comparisonRequest)],
+  ] as const)('preserves the typed %s rate-limit envelope and retry delay', async (_, send) => {
     const error = { code: 'RATE_LIMITED', message: 'Attempt limit reached.', requestId: 'req-429' };
     vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ error }, {
       status: 429, headers: { 'Retry-After': '30' },
     })));
-    const result = await listWalletTrades(request).catch((failure: unknown) => failure);
+    const result = await send().catch((failure: unknown) => failure);
     expect(result).toBeInstanceOf(ApiError);
     expect(result).toMatchObject({ status: 429, retryAfterSeconds: 30, ...error });
   });

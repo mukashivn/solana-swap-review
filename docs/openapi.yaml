@@ -9,7 +9,7 @@ paths:
   /health:
     get:
       operationId: getHealth
-      description: Liveness only; never calls CoinGecko or reveals secret configuration.
+      description: Liveness and enabled public feature flags. Never calls CoinGecko or reveals secret configuration.
       responses:
         '200':
           description: Worker is running
@@ -21,6 +21,12 @@ paths:
                 required: [status]
                 properties:
                   status: {const: ok}
+                  features:
+                    type: object
+                    additionalProperties: false
+                    required: [poolComparison]
+                    properties:
+                      poolComparison: {const: true}
   /wallet-trades:
     post:
       operationId: listWalletTrades
@@ -66,6 +72,33 @@ paths:
                       - $ref: '#/components/schemas/UnavailableAnalysis'
         default:
           $ref: '#/components/responses/ApiError'
+  /pool-comparison:
+    post:
+      operationId: comparePools
+      description: Compare an eligible wallet row with two historical same-pair closes. Returns 404 when disabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+      responses:
+        '200':
+          description: Trade with comparison or explicit unavailability.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trade, comparison]
+                properties:
+                  trade: {$ref: '#/components/schemas/PoolTrade'}
+                  comparison:
+                    oneOf:
+                      - $ref: '#/components/schemas/AvailablePoolComparison'
+                      - $ref: '#/components/schemas/UnavailablePoolComparison'
+        default:
+          $ref: '#/components/responses/ApiError'
 components:
   responses:
     ApiError:
@@ -79,6 +112,38 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
   schemas:
+    ComparedPool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, dex, close]
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        dex: {type: [string, 'null'], maxLength: 100}
+        close: {$ref: '#/components/schemas/Decimal'}
+    AvailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, referenceAt, executedPrice, actualPool, peerPool, gapVsActualBps, gapVsPeerBps, poolCloseDiffBps]
+      properties:
+        status: {const: available}
+        methodology: {const: same_pair_prior_close_v1}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        actualPool: {$ref: '#/components/schemas/ComparedPool'}
+        peerPool: {$ref: '#/components/schemas/ComparedPool'}
+        gapVsActualBps: {$ref: '#/components/schemas/Decimal'}
+        gapVsPeerBps: {$ref: '#/components/schemas/Decimal'}
+        poolCloseDiffBps: {$ref: '#/components/schemas/Decimal'}
+    UnavailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      properties:
+        status: {const: unavailable}
+        reason: {enum: [PRIMARY_UNAVAILABLE, NO_PEER_POOL, NO_ALIGNED_PEER_CANDLE, PEER_DATA_UNAVAILABLE]}
     Address:
       type: string
       pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$'

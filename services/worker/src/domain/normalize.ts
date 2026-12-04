@@ -9,6 +9,8 @@ export type PoolTrade = components['schemas']['PoolTrade'];
 export const RAW_ROW_LIMIT = 100;
 export const TRADE_LIMIT = 30;
 export const tradeIdSchema = z.string().min(1).max(240);
+export const walletAddressSchema = z.custom<string>(isAddress);
+export const analysisRequestSchema = z.strictObject({ walletAddress: walletAddressSchema, tradeId: tradeIdSchema });
 const wireTime = z.iso.datetime({ offset: true });
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {

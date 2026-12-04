@@ -1,15 +1,12 @@
-import { z } from 'zod';
 import { ApiError, type Handler } from '../app';
 import { computeBenchmark, tradeUnixSeconds, unavailable } from '../domain/benchmark';
-import { tradeIdSchema } from '../domain/normalize';
+import { analysisRequestSchema } from '../domain/normalize';
 import type { MarketDataProvider } from '../providers/types';
-import { upstreamApiError, walletAddressSchema, type WalletTradeLookup } from './walletTrades';
-
-const analysisRequest = z.strictObject({ walletAddress: walletAddressSchema, tradeId: tradeIdSchema });
+import { upstreamApiError, type WalletTradeLookup } from './walletTrades';
 
 export function createTradeAnalysisHandler(lookup: WalletTradeLookup, provider: MarketDataProvider, { orientationVerified }: { orientationVerified: boolean }): Handler {
   return async (body, scope) => {
-    const parsed = analysisRequest.safeParse(body);
+    const parsed = analysisRequestSchema.safeParse(body);
     if (!parsed.success) throw new ApiError('INVALID_REQUEST');
     const { walletAddress, tradeId } = parsed.data;
     const trade = await lookup.resolve(walletAddress, tradeId, scope);

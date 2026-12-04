@@ -4,6 +4,7 @@ import { UpstreamAuthError, UpstreamSchemaError, UpstreamThrottledError, Upstrea
 
 const wallet = '11111111111111111111111111111111';
 const pool = 'So11111111111111111111111111111111111111112';
+const baseMint = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const baseUrl = 'https://pro-api.coingecko.com/api/v3/onchain/networks/solana';
 const key = 'test-key';
 
@@ -15,7 +16,7 @@ function expectRequest(url: URL, exact: string, init?: RequestInit) {
   const expected = new URL(exact);
   expect(url.origin).toBe(expected.origin);
   expect(url.pathname).toBe(expected.pathname);
-  expect(Object.fromEntries(url.searchParams)).toEqual(Object.fromEntries(expected.searchParams));
+  expect([...url.searchParams]).toEqual([...expected.searchParams]);
   expect(init?.method).toBe('GET');
   // workerd rejects redirect: 'error'; use 'manual' and treat any 3xx as unavailable.
   expect(init?.redirect).toBe('manual');
@@ -40,6 +41,81 @@ describe('CoinGecko Pro adapter', () => {
     });
     await expect(createCoinGeckoProvider(key, fetcher).poolOhlcv(pool, 1_700_000_000, new AbortController().signal)).resolves.toEqual({ data: { attributes: { ohlcv_list: [] } } });
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('discovers pools on the Pro mint endpoint with only page one and required relationships', async () => {
+    const fetcher = mockFetch(() => Response.json({ data: [], included: [] }));
+    const provider = createCoinGeckoProvider(key, fetcher);
+    expect(provider.tokenPools).toBeTypeOf('function');
+    await expect(provider.tokenPools(baseMint, new AbortController().signal)).resolves.toEqual({ data: [], included: [] });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expectRequest(new URL(String(url)), `${baseUrl}/tokens/${baseMint}/pools?page=1&include=base_token,quote_token,dex`, init);
+  });
+
+  it('uses the requested mint in the exact peer minute OHLCV query', async () => {
+    const fetcher = mockFetch(() => Response.json({ data: {} }));
+    await expect(createCoinGeckoProvider(key, fetcher).poolOhlcv(pool, 1_699_999_999, new AbortController().signal, baseMint)).resolves.toEqual({ data: {} });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0]!;
+    expectRequest(new URL(String(url)), `${baseUrl}/pools/${pool}/ohlcv/minute?aggregate=1&limit=12&currency=token&token=${baseMint}&include_empty_intervals=false&before_timestamp=1699999999`, init);
+  });
+
+  it.each(['https://example.invalid/pools', '111111111111111111111111111111111'])('rejects invalid discovery mint %s before fetching', async (mint) => {
+    const fetcher = mockFetch(() => Response.json({ data: [] }));
+    const provider = createCoinGeckoProvider(key, fetcher);
+    expect(provider.tokenPools).toBeTypeOf('function');
+    await expect(provider.tokenPools(mint, new AbortController().signal)).rejects.toBeInstanceOf(UpstreamSchemaError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(['base', 'quote', '', '111111111111111111111111111111111', `${baseMint}&limit=99`])('rejects invalid explicit OHLCV mint %s before fetching', async (mint) => {
+    const fetcher = mockFetch(() => Response.json({ data: [] }));
+    const provider = createCoinGeckoProvider(key, fetcher);
+    await expect(provider.poolOhlcv(pool, 1_699_999_999, new AbortController().signal, mint)).rejects.toBeInstanceOf(UpstreamSchemaError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  const comparisonCalls = {
+    discovery: (provider: ReturnType<typeof createCoinGeckoProvider>, signal: AbortSignal) => provider.tokenPools(baseMint, signal),
+    peer: (provider: ReturnType<typeof createCoinGeckoProvider>, signal: AbortSignal) => provider.poolOhlcv(pool, 1_699_999_999, signal, baseMint),
+  };
+
+  describe.each(Object.entries(comparisonCalls))('%s request', (_name, call) => {
+    it('rejects redirects without following or retrying', async () => {
+      const fetcher = mockFetch(() => new Response(null, { status: 302, headers: { Location: 'https://example.invalid/' } }));
+      const provider = createCoinGeckoProvider(key, fetcher);
+      await expect(async () => call(provider, new AbortController().signal)).rejects.toBeInstanceOf(UpstreamUnavailableError);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('manual');
+    });
+
+    it('preserves throttling without retrying', async () => {
+      const fetcher = mockFetch(() => new Response(null, { status: 429, headers: { 'Retry-After': '20' } }));
+      const provider = createCoinGeckoProvider(key, fetcher);
+      const error = await Promise.resolve().then(() => call(provider, new AbortController().signal)).catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(UpstreamThrottledError);
+      expect(error).toHaveProperty('retryAfterSeconds', 20);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+
+    it('times out at three seconds without retrying', async () => {
+      vi.useFakeTimers();
+      try {
+        const fetcher = mockFetch((_url, init) => new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }));
+        const provider = createCoinGeckoProvider(key, fetcher);
+        const outcome = Promise.resolve().then(() => call(provider, new AbortController().signal)).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(2_999);
+        expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await outcome).toBeInstanceOf(UpstreamTimeoutError);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it.each([401, 403, 404, 500])('classifies status %d without retries or disclosing upstream response body', async (status) => {

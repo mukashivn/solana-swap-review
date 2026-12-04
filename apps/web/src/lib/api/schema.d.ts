@@ -11,7 +11,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Liveness only; never calls CoinGecko or reveals secret configuration. */
+        /** @description Liveness and enabled public feature flags. Never calls CoinGecko or reveals secret configuration. */
         get: operations["getHealth"];
         put?: never;
         post?: never;
@@ -54,10 +54,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pool-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Compare an eligible wallet row with two historical same-pair closes. Returns 404 when disabled. */
+        post: operations["comparePools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ComparedPool: {
+            poolAddress: components["schemas"]["Address"];
+            dex: string | null;
+            close: components["schemas"]["Decimal"];
+        };
+        AvailablePoolComparison: {
+            /** @constant */
+            status: "available";
+            /** @constant */
+            methodology: "same_pair_prior_close_v1";
+            /** @enum {unknown} */
+            direction: "buy_base" | "sell_base";
+            baseMint: components["schemas"]["Address"];
+            quoteMint: components["schemas"]["Address"];
+            referenceAt: components["schemas"]["UtcDateTime"];
+            executedPrice: components["schemas"]["Decimal"];
+            actualPool: components["schemas"]["ComparedPool"];
+            peerPool: components["schemas"]["ComparedPool"];
+            gapVsActualBps: components["schemas"]["Decimal"];
+            gapVsPeerBps: components["schemas"]["Decimal"];
+            poolCloseDiffBps: components["schemas"]["Decimal"];
+        };
+        UnavailablePoolComparison: {
+            /** @constant */
+            status: "unavailable";
+            /** @enum {unknown} */
+            reason: "PRIMARY_UNAVAILABLE" | "NO_PEER_POOL" | "NO_ALIGNED_PEER_CANDLE" | "PEER_DATA_UNAVAILABLE";
+        };
         /** @description Case-sensitive Base58 public key. Runtime must require a decoded length of 32 bytes. */
         Address: string;
         /** @description Opaque provider row ID; backend never interpolates this into upstream paths. */
@@ -175,6 +220,10 @@ export interface operations {
                     "application/json": {
                         /** @constant */
                         status: "ok";
+                        features?: {
+                            /** @constant */
+                            poolComparison: true;
+                        };
                     };
                 };
             };
@@ -227,6 +276,34 @@ export interface operations {
                     "application/json": {
                         trade: components["schemas"]["PoolTrade"];
                         analysis: components["schemas"]["AvailableAnalysis"] | components["schemas"]["UnavailableAnalysis"];
+                    };
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    comparePools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnalysisRequest"];
+            };
+        };
+        responses: {
+            /** @description Trade with comparison or explicit unavailability. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        trade: components["schemas"]["PoolTrade"];
+                        comparison: components["schemas"]["AvailablePoolComparison"] | components["schemas"]["UnavailablePoolComparison"];
                     };
                 };
             };
