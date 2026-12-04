@@ -22,6 +22,8 @@ npm run test:e2e
 
 For optional live local review, copy `services/worker/.dev.vars.example` to `services/worker/.dev.vars` and add your CoinGecko Analyst key there. Copy `apps/web/.env.example` to `apps/web/.env.local` to configure an optional verified public example wallet. Local files are ignored. Never put credentials in `VITE_*`; those values are public in built assets. Both example files are templates, not deployment inputs.
 
+Before release, configure `VITE_EXAMPLE_WALLET_ADDRESS` only with a vetted public address. Verify in live preview that the displayed trades span more than ten minutes and at least one trade has an available prior-close comparison. If the address fails either check, replace it or leave the example unset.
+
 ## CoinGecko integration
 
 The Worker uses CoinGecko Pro wallet trades and pool OHLCV. A wallet lookup reads at most two 50-row pages and displays at most 30 results. It is not complete transaction history. Caps, skipped rows, and partial search are explicit. A failed lookup is not an empty wallet. [Powered by CoinGecko API](https://www.coingecko.com/en/api/).

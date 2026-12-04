@@ -1,6 +1,6 @@
 import { Icon } from '../../../components/Icons';
 import type { AvailableAnalysis, PoolTrade } from '../types';
-import { buildFormulaBreakdown, formatBps, formatDecimal, formatGapPercent, formatUtc, gapTone } from '../utils/formatting';
+import { buildFormulaBreakdown, displayComparison, formatDecimal, formatUtc } from '../utils/formatting';
 import { tokenLabel } from '../utils/tokenMetadata';
 
 function PriceMetrics({ executed, reference, units }: { executed: string; reference: string; units: string }) {
@@ -13,7 +13,7 @@ function PriceMetrics({ executed, reference, units }: { executed: string; refere
 }
 
 export function PriceComparisonCard({ trade, analysis }: { trade: PoolTrade; analysis: AvailableAnalysis }) {
-  const tone = gapTone(analysis.gapBps);
+  const { tone, bps, percent, absolutePercent, usd, missingVolume } = displayComparison(analysis.gapBps, trade.reportedVolumeUsd);
   const label = tone === 'worse' ? 'Worse than prior close' : tone === 'better' ? 'Better than prior close' : 'Near prior close';
   const icon = tone === 'worse' ? 'trend-up' : tone === 'better' ? 'trend-down' : 'minus';
   const breakdown = buildFormulaBreakdown(trade, analysis);
@@ -25,8 +25,13 @@ export function PriceComparisonCard({ trade, analysis }: { trade: PoolTrade; ana
     <section className="comparison-card" aria-labelledby="comparison-title">
       <div className="comparison-hero">
         <h2 id="comparison-title">Estimated vs prior pool close</h2>
-        <p className={`gap-value mono tone-${tone}`}>{formatBps(analysis.gapBps)} <span>{formatGapPercent(analysis.gapBps)}</span></p>
+        <p className={`gap-value mono tone-${tone}`}>{bps} <span>{percent}</span></p>
         <p className={`comparison-label tone-${tone}`}><Icon name={icon} /> {label}</p>
+      </div>
+      <div className="comparison-summary">
+        <p>{tone === 'neutral' ? 'This trade was in line with the pool’s prior close.' : `This trade executed ${absolutePercent} ${tone} than the pool’s prior close.`}</p>
+        {usd && <p className="muted">Approximate USD difference: <strong className="mono">{usd}</strong>, based on reported trade volume and the prior pool close. Not a realized gain or loss.</p>}
+        {!usd && missingVolume && <p className="muted">USD estimate unavailable: no positive reported volume for this trade.</p>}
       </div>
       <PriceMetrics executed={formatDecimal(analysis.executedPrice)} reference={formatDecimal(analysis.referencePrice)} units={units} />
       <dl className="timing-metrics">

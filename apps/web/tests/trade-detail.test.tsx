@@ -40,3 +40,29 @@ describe('trade-detail evidence and freshness', () => {
     expect(html).toContain('latest eligible one-minute candle from the same pool');
   });
 });
+
+
+it('explains direction and uses reported volume from the analysis response', () => {
+  function render(gapBps: string, reportedVolumeUsd: string | null) {
+    return renderToStaticMarkup(<TradeDetail {...props} detail={{ status: 'success', data: {
+      trade: { ...trade, reportedVolumeUsd }, analysis: { ...available, gapBps },
+    } }} />);
+  }
+  expect(render('24.19', '1000')).toContain('0.242% worse than the pool');
+  expect(render('24.19', '1000')).toContain('$2.42');
+  expect(render('-24.19', '1000')).toContain('0.242% better than the pool');
+  expect(render('0.049', '1000')).toContain('in line with the pool');
+  expect(render('0.049', '1000')).not.toContain('$');
+  expect(render('24.19', null)).toContain('USD estimate unavailable');
+});
+
+it('offers retry for a recorded service outage without changing ordinary detail errors', () => {
+  const error = new ApiError('SERVICE_UNAVAILABLE', 'offline');
+  const detail = { status: 'error', error } as const;
+  const snapshot = renderToStaticMarkup(<TradeDetail {...props} detail={detail} reviewIssue={{ type: 'error', error }} />);
+  const ordinary = renderToStaticMarkup(<TradeDetail {...props} detail={detail} />);
+  expect(snapshot).toContain('Live analysis is currently offline');
+  expect(ordinary).toContain('Live analysis is currently offline');
+  expect(ordinary).not.toContain('Retry');
+  expect(snapshot).toContain('Retry');
+});

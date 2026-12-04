@@ -55,3 +55,19 @@ export function formatUpdatedAgo(asOf: string, nowMs: number): string {
   if (seconds < 172_800) return `Updated ${Math.floor(seconds / 3600)}h ago`;
   return `Updated ${Math.floor(seconds / 86_400)}d ago`;
 }
+
+// A product of two contract-bound decimals (up to 80 characters each) must not lose precision.
+const DisplayDecimal = Decimal.clone({ precision: 170, rounding: Decimal.ROUND_HALF_UP });
+export const roundDisplayGap = (gapBps: string) => new DisplayDecimal(gapBps).toDecimalPlaces(1);
+
+export function displayComparison(gapBps: string, reportedVolumeUsd: string | null) {
+  const gap = roundDisplayGap(gapBps);
+  const percent = gap.div(100);
+  const tone = gap.isZero() ? 'neutral' : gap.isPositive() ? 'worse' : 'better';
+  const volume = reportedVolumeUsd === null ? null : new DisplayDecimal(reportedVolumeUsd);
+  const magnitude = tone !== 'neutral' && volume?.gt(0) ? gap.abs().div(10_000).times(volume) : null;
+  const usd = magnitude === null ? null : magnitude.lt('0.01') ? '<$0.01'
+    : `$${magnitude.toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ',')}`;
+  return { tone, bps: `${formatSigned(gap, 1)} bps`, percent: `${formatSigned(percent, 3)}%`,
+    absolutePercent: `${percent.abs().toFixed(3)}%`, usd, missingVolume: !volume?.gt(0) };
+}

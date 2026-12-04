@@ -5,7 +5,7 @@ import type { ApiError } from '../../../lib/api/errors';
 type Props =
   | { state: 'loading'; context: 'lookup' | 'detail' }
   | { state: 'empty' }
-  | { state: 'error'; error: ApiError; onRetry: () => void; onRefresh?: () => void };
+  | { state: 'error'; error: ApiError; onRetry: () => void; onRefresh?: () => void; allowOfflineRetry?: boolean };
 
 export function StatusBanner(props: Props) {
   if (props.state === 'loading') {
@@ -32,7 +32,8 @@ export function StatusBanner(props: Props) {
       break;
     case 'SERVICE_UNAVAILABLE':
       title = 'Live analysis is currently offline'; message = 'Live Solana trade data is not available right now. Check back later.';
-      icon = 'cloud-off'; action = undefined;
+      icon = 'cloud-off';
+      if (!props.allowOfflineRetry) action = undefined;
       break;
     case 'RATE_LIMITED':
     case 'UPSTREAM_THROTTLED': {

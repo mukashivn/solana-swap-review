@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Icon } from './components/Icons';
+import { ReviewPanel } from './features/wallet-review/components/ReviewPanel';
+import type { ReviewRow } from './features/wallet-review/hooks/reviewRun';
 import { StatusBanner } from './features/wallet-review/components/StatusBanner';
 import { TradeDetail } from './features/wallet-review/components/TradeDetail';
 import { CoverageNotice, TradeList } from './features/wallet-review/components/TradeList';
@@ -20,7 +22,7 @@ export default function App() {
   const isDesktop = useSyncExternalStore(subscribeDesktop, getDesktop, () => false);
   const review = useWalletReview(isDesktop);
   const { walletAddress, lookup, activeTrade, detail } = review;
-  const activeRow = useRef<HTMLDivElement | null>(null);
+  const activeRow = useRef<HTMLElement | null>(null);
   const focusTarget = useRef<'detail' | 'row' | 'main' | null>(null);
   const main = useRef<HTMLElement>(null);
   const detailPane = useRef<HTMLDivElement>(null);
@@ -59,6 +61,13 @@ export default function App() {
     void review.selectTrade(trade);
   }
 
+  function openSample(row: ReviewRow, opener: HTMLButtonElement) {
+    activeRow.current = opener;
+    if (!isDesktop) focusTarget.current = 'detail';
+    else detailPane.current?.scrollTo({ top: 0 });
+    review.openSample(row);
+  }
+
   function back() {
     focusTarget.current = 'row';
     review.clearSelection();
@@ -87,11 +96,12 @@ export default function App() {
         {lookup.status === 'success' && (lookup.data.trades.length ? (
           <div className="review-grid">
             <div className="list-pane" hidden={mobileDetail}>
+              <ReviewPanel snapshot={review.snapshot} onStart={review.reviewTrades} onOpen={openSample} />
               <TradeList key={lookup.data.walletAddress} data={lookup.data} inspected={review.inspected} activeId={activeTrade?.id} onSelect={select}
                 onRefresh={() => load(lookup.data.walletAddress, true)} />
             </div>
             {activeTrade && <div className="detail-pane" ref={detailPane}>
-              <TradeDetail trade={activeTrade} detail={detail} onBack={back}
+              <TradeDetail trade={activeTrade} detail={detail} reviewIssue={review.reviewIssue} onBack={back}
                 onRetry={() => { focusTarget.current = 'detail'; void review.selectTrade(activeTrade, true); }}
                 onRefresh={() => walletAddress && load(walletAddress, true)} />
             </div>}

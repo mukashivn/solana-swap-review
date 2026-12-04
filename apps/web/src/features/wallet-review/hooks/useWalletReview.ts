@@ -1,100 +1,117 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { analyzePoolTrade, listWalletTrades } from '../../../lib/api/client';
-import { ApiError } from '../../../lib/api/errors';
 import type { AnalysisResult, LoadState, PoolTrade, WalletTrades } from '../types';
+import { AnalysisCoordinator, safeError, type Subscription } from './analysisCoordinator';
+import { startReview, type ReviewOutcome, type ReviewRow, type ReviewRun, type ReviewSnapshot } from './reviewRun';
 
-function safeError(error: unknown): ApiError {
-  return error instanceof ApiError ? error : new ApiError('NETWORK_ERROR', 'The request failed.');
-}
-
-export function isReusableAnalysis({ analysis }: AnalysisResult): boolean {
-  return analysis.status === 'available' || analysis.reason !== 'MARKET_DATA_UNAVAILABLE';
-}
+export { isReusableAnalysis } from './analysisCoordinator';
 
 export function useWalletReview(isDesktop: boolean) {
   const [walletAddress, setWalletAddress] = useState<string>();
   const [lookup, setLookup] = useState<LoadState<WalletTrades>>({ status: 'idle' });
   const [activeTrade, setActiveTrade] = useState<PoolTrade>();
   const [detail, setDetail] = useState<LoadState<AnalysisResult>>({ status: 'idle' });
+  const [reviewIssue, setReviewIssue] = useState<ReviewOutcome>();
+  const [snapshot, setSnapshot] = useState<ReviewSnapshot>();
   const lookupRequest = useRef<AbortController | undefined>(undefined);
-  const detailRequest = useRef<AbortController | undefined>(undefined);
+  const detailRequest = useRef<Subscription | undefined>(undefined);
+  const coordinator = useRef<AnalysisCoordinator | undefined>(undefined);
+  const run = useRef<ReviewRun | undefined>(undefined);
   const cache = useRef(new Map<string, Map<string, AnalysisResult>>());
   const [inspected, setInspected] = useState<ReadonlyMap<string, AnalysisResult>>(new Map());
 
   const clearSelection = useCallback(() => {
-    detailRequest.current?.abort();
+    detailRequest.current?.detach();
     detailRequest.current = undefined;
     setActiveTrade(undefined);
     setDetail({ status: 'idle' });
+    setReviewIssue(undefined);
+  }, []);
+
+  const invalidate = useCallback(() => {
+    lookupRequest.current?.abort();
+    lookupRequest.current = undefined;
+    run.current?.cancel();
+    run.current = undefined;
+    coordinator.current?.close();
+    coordinator.current = undefined;
+    detailRequest.current = undefined;
   }, []);
 
   const loadWallet = useCallback(async (address: string, refresh = false) => {
-    lookupRequest.current?.abort();
+    invalidate();
     clearSelection();
+    setSnapshot(undefined);
     const request = new AbortController();
     lookupRequest.current = request;
     if (refresh) cache.current.delete(address);
-    setInspected(cache.current.get(address) ?? new Map());
+    const results = cache.current.get(address) ?? new Map<string, AnalysisResult>();
+    cache.current.set(address, results);
+    setInspected(new Map(results));
     setWalletAddress(address);
     setLookup({ status: 'loading' });
 
     try {
       const data = await listWalletTrades({ walletAddress: address }, request.signal);
-      if (!request.signal.aborted) setLookup({ status: 'success', data });
+      if (request.signal.aborted) return;
+      coordinator.current = new AnalysisCoordinator(
+        (tradeId, signal) => analyzePoolTrade({ walletAddress: address, tradeId }, signal),
+        results,
+        (id, result) => setInspected(previous => new Map(previous).set(id, result)),
+      );
+      setLookup({ status: 'success', data });
     } catch (error) {
       if (!request.signal.aborted) setLookup({ status: 'error', error: safeError(error) });
     }
-  }, [clearSelection]);
+  }, [clearSelection, invalidate]);
 
-  const selectTrade = useCallback(async (trade: PoolTrade, retry = false) => {
-    if (!walletAddress) return;
-    detailRequest.current?.abort();
+  const selectTrade = useCallback((trade: PoolTrade, retry = false) => {
+    const current = coordinator.current;
+    if (!current) return;
+    setActiveTrade(trade);
+    setReviewIssue(undefined);
+    setDetail({ status: 'loading' });
+    const previous = detailRequest.current;
+    // Subscribe first so selecting the same pending row does not abort and resend it.
+    detailRequest.current = current.subscribe(trade.id, 'detail', outcome => {
+      setDetail(outcome.type === 'result' ? { status:'success', data:outcome.data } : { status:'error', error:outcome.error });
+    }, { fresh: retry });
+    previous?.detach();
+  }, []);
+
+  function openSample({ trade, outcome }: ReviewRow) {
+    detailRequest.current?.detach();
     detailRequest.current = undefined;
     setActiveTrade(trade);
-    const existing = cache.current.get(walletAddress)?.get(trade.id);
-    if (existing && !retry && isReusableAnalysis(existing)) {
-      setDetail({ status: 'success', data: existing });
-      return;
-    }
+    setReviewIssue(outcome);
+    setDetail(outcome.type === 'result' ? {status:'success', data:outcome.data}
+      : outcome.type === 'error' ? {status:'error', error:outcome.error} : {status:'idle'});
+  }
 
-    const request = new AbortController();
-    detailRequest.current = request;
-    setDetail({ status: 'loading' });
-    try {
-      const data = await analyzePoolTrade({ walletAddress, tradeId: trade.id }, request.signal);
-      if (request.signal.aborted) return;
-      const updated = new Map(cache.current.get(walletAddress));
-      updated.set(trade.id, data);
-      cache.current.set(walletAddress, updated);
-      setInspected(updated);
-      setDetail({ status: 'success', data });
-    } catch (error) {
-      if (!request.signal.aborted) setDetail({ status: 'error', error: safeError(error) });
-    }
-  }, [walletAddress]);
+  function reviewTrades() {
+    if (lookup.status !== 'success' || !coordinator.current || !lookup.data.trades.length) return;
+    run.current = startReview(coordinator.current, lookup.data.trades, setSnapshot);
+  }
 
   useEffect(() => {
     if (isDesktop && !activeTrade && lookup.status === 'success' && lookup.data.trades[0]) {
-      void selectTrade(lookup.data.trades[0]);
+      selectTrade(lookup.data.trades[0]);
     }
   }, [isDesktop, lookup, activeTrade, selectTrade]);
 
-  useEffect(() => () => {
-    lookupRequest.current?.abort();
-    detailRequest.current?.abort();
-  }, []);
+  useEffect(() => invalidate, [invalidate]);
 
   function closeWallet() {
-    lookupRequest.current?.abort();
-    lookupRequest.current = undefined;
+    invalidate();
     clearSelection();
+    setSnapshot(undefined);
     setWalletAddress(undefined);
     setLookup({ status: 'idle' });
     setInspected(new Map());
   }
 
   return {
-    walletAddress, lookup, activeTrade, detail, inspected,
-    loadWallet, selectTrade, clearSelection, closeWallet,
+    walletAddress, lookup, activeTrade, detail, inspected, snapshot, reviewIssue,
+    loadWallet, selectTrade, clearSelection, closeWallet, reviewTrades, openSample,
   };
 }
