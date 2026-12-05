@@ -1,0 +1,26 @@
+{
+  "name": "solana-swap-review",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "services/worker"
+  ],
+  "engines": {
+    "node": ">=22.22.2"
+  },
+  "scripts": {
+    "contract:generate": "npm run contract:generate -w apps/web",
+    "contract:check": "npm run contract:check -w apps/web",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test --workspaces",
+    "build": "npm run build -w apps/web",
+    "test:e2e": "npm run test:e2e -w apps/web",
+    "dev:web": "npm run dev -w apps/web",
+    "dev:worker": "npm run dev -w services/worker",
+    "preview:worker": "npm run dev -w services/worker",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:worker": "npm run deploy -w services/worker",
+    "verify:g0": "node scripts/verify-g0.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs"
+  }
+}

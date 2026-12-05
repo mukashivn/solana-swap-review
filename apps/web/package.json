@@ -1,0 +1,34 @@
+{
+  "name": "@solana-swap-review/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "contract:generate": "openapi-typescript ../../docs/openapi.yaml -o src/lib/api/schema.d.ts",
+    "contract:check": "openapi-typescript ../../docs/openapi.yaml -o src/lib/api/schema.d.ts --check",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build",
+    "test:e2e": "playwright test",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "bs58": "^6.0.0",
+    "decimal.js": "^10.6.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@playwright/test": "^1.56.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "openapi-typescript": "^7.10.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.9.0",
+    "vite": "^6.4.0",
+    "vitest": "^3.2.0"
+  }
+}

@@ -1,0 +1,39 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+          cache: npm
+      - run: npm ci
+      - run: node --test scripts/test/scan-secrets.test.mjs
+      - run: node scripts/scan-secrets.mjs
+      - run: npm run contract:check
+      - run: npm run typecheck
+      - run: npm test
+      - run: node --test scripts/test/verify-g0.test.mjs
+      - run: npm run build
+      - run: node scripts/verify-bundle.mjs
+  e2e:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        comparison-mode: ['on', 'off']
+    env:
+      PLAYWRIGHT_POOL_COMPARISON_MODE: ${{ matrix.comparison-mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22.2'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

@@ -1,0 +1,23 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "solana-swap-review",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-03",
+  "vars": { "LIVE_ANALYSIS_ENABLED": "false", "COINGECKO_ORIENTATION_VERIFIED": "true", "POOL_COMPARISON_ENABLED": "true" },
+  "assets": {
+    "directory": "../../apps/web/dist", "binding": "ASSETS",
+    "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"]
+  },
+  "ratelimits": [{ "name": "ANALYSIS_LIMITER", "namespace_id": "3101", "simple": { "limit": 20, "period": 60 } }],
+  "env": {
+    "production": {
+      "name": "solana-swap-review",
+      "vars": { "LIVE_ANALYSIS_ENABLED": "true", "COINGECKO_ORIENTATION_VERIFIED": "true", "POOL_COMPARISON_ENABLED": "true" },
+      "assets": {
+        "directory": "../../apps/web/dist", "binding": "ASSETS",
+        "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"]
+      },
+      "ratelimits": [{ "name": "ANALYSIS_LIMITER", "namespace_id": "3101", "simple": { "limit": 20, "period": 60 } }]
+    }
+  }
+}

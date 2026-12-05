@@ -1,0 +1,268 @@
+openapi: 3.1.0
+info:
+  title: Solana Swap Review API
+  version: 1.0.0
+  description: Same-origin, read-only API for the Long Tail hackathon demo.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      description: Liveness and enabled public feature flags. Never calls CoinGecko or reveals secret configuration.
+      responses:
+        '200':
+          description: Worker is running
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: {const: ok}
+                  features:
+                    type: object
+                    additionalProperties: false
+                    required: [poolComparison]
+                    properties:
+                      poolComparison: {const: true}
+  /wallet-trades:
+    post:
+      operationId: listWalletTrades
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletRequest'
+      responses:
+        '200':
+          description: Valid empty, complete or bounded list. Coverage is provider-indexed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTrades'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /trade-analysis:
+    post:
+      operationId: analyzePoolTrade
+      description: Resolve the row within the wallet's bounded list, then benchmark one pool trade. Accepts no client-supplied price, pool address or timestamp.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+      responses:
+        '200':
+          description: Trade with computed benchmark or clearly unavailable analysis.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trade, analysis]
+                properties:
+                  trade: {$ref: '#/components/schemas/PoolTrade'}
+                  analysis:
+                    oneOf:
+                      - $ref: '#/components/schemas/AvailableAnalysis'
+                      - $ref: '#/components/schemas/UnavailableAnalysis'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /pool-comparison:
+    post:
+      operationId: comparePools
+      description: Compare an eligible wallet row with two historical same-pair closes. Returns 404 when disabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+      responses:
+        '200':
+          description: Trade with comparison or explicit unavailability.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trade, comparison]
+                properties:
+                  trade: {$ref: '#/components/schemas/PoolTrade'}
+                  comparison:
+                    oneOf:
+                      - $ref: '#/components/schemas/AvailablePoolComparison'
+                      - $ref: '#/components/schemas/UnavailablePoolComparison'
+        default:
+          $ref: '#/components/responses/ApiError'
+components:
+  responses:
+    ApiError:
+      description: See error mapping in error-matrix.md. All API responses are no-store.
+      headers:
+        Retry-After:
+          description: Seconds to wait on rate limit or temporary failure, if available.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    ComparedPool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, dex, close]
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        dex: {type: [string, 'null'], maxLength: 100}
+        close: {$ref: '#/components/schemas/Decimal'}
+    AvailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, referenceAt, executedPrice, actualPool, peerPool, gapVsActualBps, gapVsPeerBps, poolCloseDiffBps]
+      properties:
+        status: {const: available}
+        methodology: {const: same_pair_prior_close_v1}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        actualPool: {$ref: '#/components/schemas/ComparedPool'}
+        peerPool: {$ref: '#/components/schemas/ComparedPool'}
+        gapVsActualBps: {$ref: '#/components/schemas/Decimal'}
+        gapVsPeerBps: {$ref: '#/components/schemas/Decimal'}
+        poolCloseDiffBps: {$ref: '#/components/schemas/Decimal'}
+    UnavailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      properties:
+        status: {const: unavailable}
+        reason: {enum: [PRIMARY_UNAVAILABLE, NO_PEER_POOL, NO_ALIGNED_PEER_CANDLE, PEER_DATA_UNAVAILABLE]}
+    Address:
+      type: string
+      pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$'
+      description: Case-sensitive Base58 public key. Runtime must require a decoded length of 32 bytes.
+    TradeId:
+      type: string
+      minLength: 1
+      maxLength: 240
+      description: Opaque provider row ID; backend never interpolates this into upstream paths.
+    Signature:
+      type: string
+      pattern: '^[1-9A-HJ-NP-Za-km-z]{64,88}$'
+      description: Base58 transaction signature, runtime decoded length 64 bytes.
+    Decimal:
+      type: string
+      maxLength: 80
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: Finite base-10 decimal in plain notation; domain validates positivity where required.
+    UtcDateTime:
+      type: string
+      format: date-time
+      description: ISO 8601 UTC time ending in Z.
+    WalletRequest:
+      type: object
+      additionalProperties: false
+      required: [walletAddress]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+    AnalysisRequest:
+      type: object
+      additionalProperties: false
+      required: [walletAddress, tradeId]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+        tradeId: {$ref: '#/components/schemas/TradeId'}
+    TokenAmount:
+      type: object
+      additionalProperties: false
+      required: [mint, amount]
+      properties:
+        mint: {$ref: '#/components/schemas/Address'}
+        amount: {$ref: '#/components/schemas/Decimal'}
+    PoolTrade:
+      type: object
+      additionalProperties: false
+      required: [id, signature, occurredAt, poolAddress, dex, tokenIn, tokenOut, reportedVolumeUsd]
+      properties:
+        id: {$ref: '#/components/schemas/TradeId'}
+        signature: {$ref: '#/components/schemas/Signature'}
+        occurredAt: {$ref: '#/components/schemas/UtcDateTime'}
+        poolAddress:
+          oneOf:
+            - $ref: '#/components/schemas/Address'
+            - type: 'null'
+        dex: {type: [string, 'null'], maxLength: 100}
+        tokenIn: {$ref: '#/components/schemas/TokenAmount'}
+        tokenOut: {$ref: '#/components/schemas/TokenAmount'}
+        reportedVolumeUsd:
+          oneOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+    WalletTrades:
+      type: object
+      additionalProperties: false
+      required: [walletAddress, network, trades, coverage]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+        network: {const: solana}
+        trades:
+          type: array
+          maxItems: 30
+          items: {$ref: '#/components/schemas/PoolTrade'}
+        coverage:
+          type: object
+          additionalProperties: false
+          required: [source, lookbackDays, asOf, capped, warnings]
+          properties:
+            source: {const: coingecko_wallet_trades}
+            lookbackDays: {const: 7}
+            asOf: {$ref: '#/components/schemas/UtcDateTime'}
+            capped: {type: boolean}
+            warnings:
+              type: array
+              uniqueItems: true
+              items: {enum: [ROWS_SKIPPED, SEARCH_PARTIAL]}
+    AvailableAnalysis:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, executedPrice, referencePrice, referenceAt, referenceAgeSec, gapBps]
+      properties:
+        status: {const: available}
+        methodology: {const: prior_pool_1m_close_v1}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        referencePrice: {$ref: '#/components/schemas/Decimal'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        referenceAgeSec: {type: integer, minimum: 0, maximum: 300}
+        gapBps: {$ref: '#/components/schemas/Decimal'}
+    UnavailableAnalysis:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      properties:
+        status: {const: unavailable}
+        reason:
+          enum: [NO_POOL, UNSUPPORTED_PAIR, NO_RECENT_PRE_TRADE_CANDLE, MARKET_DATA_UNAVAILABLE]
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code:
+              enum: [NOT_FOUND, METHOD_NOT_ALLOWED, INVALID_REQUEST, TOO_LARGE, TRADE_NOT_FOUND, RATE_LIMITED, UPSTREAM_TIMEOUT, UPSTREAM_THROTTLED, UPSTREAM_SCHEMA, UPSTREAM_UNAVAILABLE, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+            message: {type: string, maxLength: 240}
+            requestId: {type: string, maxLength: 100}

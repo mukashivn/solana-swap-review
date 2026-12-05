@@ -1,0 +1,4 @@
+COINGECKO_API_KEY=replace_with_analyst_key
+LIVE_ANALYSIS_ENABLED=true
+# Keep off except during authorized local or preview verification.
+POOL_COMPARISON_ENABLED=false

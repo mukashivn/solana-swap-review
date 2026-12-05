@@ -1,0 +1,26 @@
+{
+  "name": "@solana-swap-review/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy --env production"
+  },
+  "dependencies": {
+    "bs58": "^6.0.0",
+    "decimal.js": "^10.6.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251001.0",
+    "@types/node": "^22.0.0",
+    "ajv": "^8.17.0",
+    "ajv-formats": "^3.0.0",
+    "typescript": "~5.9.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.36.0",
+    "yaml": "^2.8.0"
+  }
+}
