@@ -18,6 +18,7 @@
     "dev:web": "npm run dev -w apps/web",
     "dev:worker": "npm run dev -w services/worker",
     "preview:worker": "npm run dev -w services/worker",
+    "deploy": "node scripts/deploy.mjs",
     "deploy:worker": "npm run deploy -w services/worker",
     "verify:g0": "node scripts/verify-g0.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs"
