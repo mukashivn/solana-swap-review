@@ -10,6 +10,8 @@ Built for the Long Tail hackathon, Trading & Financial Markets track (CoinGecko 
 
 ## Screenshots
 
+![Walkthrough: wallet trades, Trade Detail, Compare Pools](docs/media/demo.gif)
+
 | Wallet trades | Trade Detail: gap vs prior close |
 |---|---|
 | ![Recent pool trades for a public wallet](docs/media/01-wallet-trades.png) | ![Executed price vs prior pool close, with Explorer proof](docs/media/02-trade-detail.png) |
