@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { ApiError, type Handler, type RequestScope } from '../app';
 import { IsolateCache } from '../cache/isolateCache';
+import type { MetadataSnapshotCache } from '../cache/metadataSnapshotCache';
+import type { TokenLabelCache } from '../cache/tokenMetadataCache';
 import { buildWalletTrades, normalizeWalletPage, walletAddressSchema, RAW_ROW_LIMIT, TRADE_LIMIT, type WalletTrades, type PoolTrade } from '../domain/normalize';
+import { LABELS_PER_LIST, selectLabelMints, type TokenLabel } from '../domain/tokenLabels';
 import {
   type MarketDataProvider, UpstreamAuthError, UpstreamSchemaError, UpstreamThrottledError,
   UpstreamTimeoutError, UpstreamUnavailableError,
@@ -83,10 +86,33 @@ export function createWalletTradeLookup({ provider, clock, envKey, cache = new I
   };
 }
 
-export function createWalletTradesHandler(lookup: WalletTradeLookup): Handler {
+export type LabelEnrichment = { labels: TokenLabelCache; snapshots: MetadataSnapshotCache; clock: () => number };
+
+/**
+ * Adds cached display labels and, when some mints are uncached, one opaque single-use reference.
+ * Never awaits the provider and never touches trade data. Returns a new object: the cached list is shared.
+ */
+export function withTokenLabels(response: WalletTrades, enrichment: LabelEnrichment): WalletTrades {
+  const now = enrichment.clock();
+  const labels: TokenLabel[] = [];
+  const misses: string[] = [];
+  for (const mint of selectLabelMints(response.trades)) {
+    const hit = enrichment.labels.get(mint, now);
+    if (!hit) misses.push(mint);
+    else if (hit.kind === 'label') labels.push(hit.label);
+  }
+  return {
+    ...response,
+    ...(labels.length ? { tokenLabels: labels.slice(0, LABELS_PER_LIST) } : {}),
+    ...(misses.length ? { metadataRef: enrichment.snapshots.issue(misses, now) } : {}),
+  };
+}
+
+export function createWalletTradesHandler(lookup: WalletTradeLookup, enrichment?: LabelEnrichment): Handler {
   return async (body, scope) => {
     const parsed = walletRequestSchema.safeParse(body);
     if (!parsed.success) throw new ApiError('INVALID_REQUEST');
-    return lookup.list(parsed.data.walletAddress, scope);
+    const response = await lookup.list(parsed.data.walletAddress, scope);
+    return enrichment ? withTokenLabels(response, enrichment) : response;
   };
 }

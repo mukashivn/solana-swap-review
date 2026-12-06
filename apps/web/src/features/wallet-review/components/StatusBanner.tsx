@@ -5,7 +5,17 @@ import type { ApiError } from '../../../lib/api/errors';
 type Props =
   | { state: 'loading'; context: 'lookup' | 'detail' }
   | { state: 'empty' }
-  | { state: 'error'; error: ApiError; onRetry: () => void; onRefresh?: () => void; allowOfflineRetry?: boolean };
+  | {
+      state: 'error';
+      error: ApiError;
+      onRetry: () => void;
+      onRefresh?: () => void;
+      allowOfflineRetry?: boolean;
+      retryDisabled?: boolean;
+      retryWaitSeconds?: number;
+      /** Compare Pools reads pool search results, not a wallet's trade list. */
+      context?: 'pool-search';
+    };
 
 export function StatusBanner(props: Props) {
   if (props.state === 'loading') {
@@ -37,9 +47,18 @@ export function StatusBanner(props: Props) {
       break;
     case 'RATE_LIMITED':
     case 'UPSTREAM_THROTTLED': {
-      const seconds = error.retryAfterSeconds;
+      const hasManagedCooldown = props.retryWaitSeconds !== undefined || props.retryDisabled !== undefined;
+      const seconds = props.retryWaitSeconds !== undefined
+        ? props.retryWaitSeconds
+        : hasManagedCooldown
+          ? 0
+          : error.retryAfterSeconds;
       title = error.code === 'RATE_LIMITED' ? 'Rate limit reached' : 'Data provider is busy';
-      message = seconds ? `Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'} before retrying.` : 'Wait a moment before retrying.';
+      message = seconds && seconds > 0
+        ? `Wait ${seconds} ${seconds === 1 ? 'second' : 'seconds'} before retrying.`
+        : hasManagedCooldown
+          ? 'You can retry now.'
+          : 'Wait a moment before retrying.';
       icon = 'hourglass';
       break;
     }
@@ -49,6 +68,13 @@ export function StatusBanner(props: Props) {
       break;
     case 'UPSTREAM_SCHEMA':
     case 'UPSTREAM_UNAVAILABLE':
+      if (props.context === 'pool-search') {
+        title = 'Pool search unavailable';
+        message = 'Pool data could not be read right now. This is not a sign that no pools exist. Try again.';
+        break;
+      }
+      title = 'Temporary data error'; message = 'Trade data could not be loaded right now. Try again.';
+      break;
     case 'NETWORK_ERROR':
     case 'INVALID_RESPONSE':
       title = 'Temporary data error'; message = 'Trade data could not be loaded right now. Try again.';
@@ -68,7 +94,11 @@ export function StatusBanner(props: Props) {
       <Icon name={icon} />
       <div>
         <div role="alert"><h2>{title}</h2><p>{message}</p>{error.requestId && <p className="request-id mono">Request ID: {error.requestId}</p>}</div>
-        {action && <button className="button button-secondary" type="button" onClick={action.run}><Icon name="refresh" size={17} /> {action.label}</button>}
+        {action && (
+          <button className="button button-secondary" type="button" disabled={props.retryDisabled} onClick={action.run}>
+            <Icon name="refresh" size={17} /> {action.label}
+          </button>
+        )}
       </div>
     </div>
   );

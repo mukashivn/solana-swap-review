@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import bs58 from 'bs58';
 import type { components } from '../../../../apps/web/src/lib/api/schema';
-import { alignedPeerClose, buildPoolComparison, chooseQualifiedPeer, parsePeerCandidates, type PeerCandidate } from '../../src/domain/poolComparison';
+import {
+  alignedPeerClose,
+  buildPoolComparison,
+  buildPoolComparisonV2,
+  chooseMostFavorablePeer,
+  chooseQualifiedPeer,
+  evaluatePeerCandleV2,
+  parsePeerCandidates,
+  type PeerCandidate,
+} from '../../src/domain/poolComparison';
 import type { PoolTrade } from '../../src/domain/normalize';
 
 const key = (n: number, size = 32) => bs58.encode(new Uint8Array(size).fill(n));
@@ -85,5 +94,110 @@ describe('same-pair peer comparison', () => {
     const recurring = buildPoolComparison(trade, primary, candidate, '99');
     expect(recurring?.gapVsPeerBps).toMatch(/^303\.030303\d+$/);
     expect(recurring?.gapVsPeerBps.length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe('same-pair peer comparison v2 (T024)', () => {
+  it('caps candidates at 3 for v2 while excluding executed pool', () => {
+    const fourth = key(19);
+    const rows = [pool(actual), pool(first), pool(second), pool(third), pool(fourth)];
+    expect(parsePeerCandidates({ data: rows, included }, actual, primary, 3)?.map((c) => c.poolAddress)).toEqual([first, second, third]);
+    expect(parsePeerCandidates({ data: rows, included }, actual, primary)?.map((c) => c.poolAddress)).toEqual([first, second]);
+  });
+
+  it('selects highest close for sell_base and lowest close for buy_base, breaking ties by provider order with tie count', () => {
+    const cand1: PeerCandidate = { poolAddress: first, dex: 'Orca', rank: 0 };
+    const cand2: PeerCandidate = { poolAddress: second, dex: 'Raydium', rank: 1 };
+    const cand3: PeerCandidate = { poolAddress: third, dex: 'Meteora', rank: 2 };
+
+    // buy_base -> lowest wins
+    const buyBest = chooseMostFavorablePeer([
+      { status: 'qualified', candidate: cand1, close: '101' },
+      { status: 'qualified', candidate: cand2, close: '98.5' },
+      { status: 'failed' },
+    ], 'buy_base');
+    expect(buyBest).toEqual({
+      selected: { status: 'qualified', candidate: cand2, close: '98.5' },
+      outcome: 'best',
+      alternativesTiedAtBest: 1,
+      qualifiedCount: 2,
+      failedCount: 1,
+    });
+
+    // sell_base -> highest wins
+    const sellBest = chooseMostFavorablePeer([
+      { status: 'qualified', candidate: cand1, close: '101' },
+      { status: 'qualified', candidate: cand2, close: '104.5' },
+      { status: 'not_aligned' },
+    ], 'sell_base');
+    expect(sellBest).toEqual({
+      selected: { status: 'qualified', candidate: cand2, close: '104.5' },
+      outcome: 'best',
+      alternativesTiedAtBest: 1,
+      qualifiedCount: 2,
+      failedCount: 0,
+    });
+
+    // 3 qualified, 2 tied at best (exact decimal equality 99.5 vs 99.50) -> tie with alternativesTiedAtBest: 2
+    const tied = chooseMostFavorablePeer([
+      { status: 'qualified', candidate: cand1, close: '100' },
+      { status: 'qualified', candidate: cand3, close: '99.50' },
+      { status: 'qualified', candidate: cand2, close: '99.5' },
+    ], 'buy_base');
+    expect(tied).toEqual({
+      selected: { status: 'qualified', candidate: cand2, close: '99.5' },
+      outcome: 'tie',
+      alternativesTiedAtBest: 2,
+      qualifiedCount: 3,
+      failedCount: 0,
+    });
+
+    // 1 qualified + 1 failed + 1 skipped -> only with alternativesTiedAtBest: 1, failedCount: 2
+    const only = chooseMostFavorablePeer([
+      { status: 'failed' },
+      { status: 'qualified', candidate: cand2, close: '99' },
+      { status: 'skipped' },
+    ], 'buy_base');
+    expect(only).toEqual({
+      selected: { status: 'qualified', candidate: cand2, close: '99' },
+      outcome: 'only',
+      alternativesTiedAtBest: 1,
+      qualifiedCount: 1,
+      failedCount: 2,
+    });
+  });
+
+  it('computes actualVsAlternative accurately for buy_base and sell_base', () => {
+    const common = {
+      trade,
+      primary,
+      peer: candidate,
+      candidatesConsidered: 3,
+      candidatesQualified: 2,
+      alternativesFailed: 1,
+      alternativeOutcome: 'best' as const,
+      alternativesTiedAtBest: 1,
+    };
+    // primary.referencePrice = 101; buy_base: lower is more favorable
+    expect(buildPoolComparisonV2({ ...common, peerClose: '102' })?.actualVsAlternative).toBe('more_favorable');
+    expect(buildPoolComparisonV2({ ...common, peerClose: '101.0' })?.actualVsAlternative).toBe('equal');
+    expect(buildPoolComparisonV2({ ...common, peerClose: '100' })?.actualVsAlternative).toBe('less_favorable');
+
+    // sell_base: higher is more favorable
+    const sellPrimary = { ...primary, direction: 'sell_base' as const, gapBps: `-${primary.gapBps}` };
+    expect(buildPoolComparisonV2({ ...common, primary: sellPrimary, peerClose: '100' })?.actualVsAlternative).toBe('more_favorable');
+    expect(buildPoolComparisonV2({ ...common, primary: sellPrimary, peerClose: '101' })?.actualVsAlternative).toBe('equal');
+    expect(buildPoolComparisonV2({ ...common, primary: sellPrimary, peerClose: '102' })?.actualVsAlternative).toBe('less_favorable');
+  });
+
+  it('classifies missing or mismatched peer OHLCV meta as failed in v2 (distinct from verified missing)', () => {
+    const missingMeta = { data: { attributes: { ohlcv_list: [[start, 100, 100, 100, 100, 10]] } } };
+    const swappedMeta = market(start, 100, 10, quote, base);
+    const wrongMinute = market(start - 60, 100, 10, base, quote);
+
+    expect(evaluatePeerCandleV2(candidate, missingMeta, primary)).toEqual({ status: 'failed' });
+    expect(evaluatePeerCandleV2(candidate, swappedMeta, primary)).toEqual({ status: 'failed' });
+    expect(evaluatePeerCandleV2(candidate, wrongMinute, primary)).toEqual({ status: 'not_aligned' });
+    expect(evaluatePeerCandleV2(candidate, market(), primary)).toEqual({ status: 'qualified', candidate, close: '100' });
   });
 });

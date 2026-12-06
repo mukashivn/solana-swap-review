@@ -19,6 +19,7 @@ const paths = {
   minus: 'M5 12h14',
   copy: 'M8 8h13v13H8zM5 16H3V3h13v2',
   check: 'm5 12 4 4L19 6',
+  'swap-vert': 'M7 16V4m0 0-3 3m3-3 3 3m7-3v12m0 0-3-3m3 3 3-3',
 } as const;
 
 export type IconName = keyof typeof paths;

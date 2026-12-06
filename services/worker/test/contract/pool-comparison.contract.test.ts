@@ -345,3 +345,177 @@ describe('synthetic comparison scenarios', () => {
     expect((await assertAvailable(await compare(comparisonIds.secondQualifies, wallets.comparison))).peerPool.close).toBe('9.6');
   });
 });
+
+describe('pool comparison v2 (comparisonVersion: 2)', () => {
+  it('keeps v1 schema and v1 provider-order selection unchanged when comparisonVersion is omitted or 1', async () => {
+    for (const extra of [{}, { comparisonVersion: 1 }]) {
+      const { app, provider } = setup();
+      provider.tokenPools.mockResolvedValueOnce(peers(first, second, third));
+      provider.poolOhlcv
+        .mockResolvedValueOnce(candle(10))
+        .mockResolvedValueOnce(candle(9.9))
+        .mockResolvedValueOnce(candle(9.5))
+        .mockResolvedValueOnce(candle(9.1));
+      const res = await assertResponse(await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, ...extra })), 200);
+      expect(res.comparison).toMatchObject({
+        status: 'available',
+        methodology: 'same_pair_prior_close_v1',
+        peerPool: { poolAddress: first, close: '9.9' },
+      });
+      // v1 considers only 2 peers (1 primary + 2 peers = 3 ohlcv)
+      expect(provider.poolOhlcv).toHaveBeenCalledTimes(3);
+    }
+  });
+
+  it('rejects invalid comparisonVersion: 3 with INVALID_REQUEST before quota or upstream', async () => {
+    const { app, limit, assertNoUpstream } = setup();
+    await assertError(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 3 })),
+      400,
+      'INVALID_REQUEST',
+    );
+    expect(limit).not.toHaveBeenCalled();
+    assertNoUpstream();
+  });
+
+  it('caps v2 at 7 upstream calls with max 2 concurrent OHLCV and selects best of 3 alternatives', async () => {
+    const { app, provider, log } = setup();
+    const synthetic = createSyntheticProvider();
+    const wallet = await synthetic.walletTrades(wallets.active, undefined, new AbortController().signal) as { data: unknown[] };
+    provider.walletTrades.mockResolvedValueOnce({ data: [], meta: { next_cursor: 'p2' } }).mockResolvedValueOnce(wallet);
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second, third, key(64)));
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const original = provider.poolOhlcv.getMockImplementation()!;
+    provider.poolOhlcv.mockImplementation(async (address, timestamp, signal, token) => {
+      if (address === actual) return original(address, timestamp, signal, token);
+      inFlight += 1;
+      peakInFlight = Math.max(peakInFlight, inFlight);
+      await Promise.resolve();
+      try {
+        if (address === first) return candle(10.1);
+        if (address === second) return candle(9.5);
+        return candle(9.8);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+
+    const body = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(peakInFlight).toBeLessThanOrEqual(2);
+    expect(body.comparison).toMatchObject({
+      status: 'available',
+      methodology: 'same_pair_prior_close_v2',
+      peerPool: { poolAddress: second, close: '9.5' },
+      candidatesConsidered: 3,
+      candidatesQualified: 3,
+      alternativesFailed: 0,
+      alternativeOutcome: 'best',
+      alternativesTiedAtBest: 1,
+      actualVsAlternative: 'less_favorable',
+    });
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ upstreamCalls: 7, analysisOutcome: 'available' }));
+  });
+
+  it('emits AvailablePoolComparisonV2 with alternativesFailed when 1 qualifies and 1 fails', async () => {
+    const { app, provider } = setup();
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockRejectedValueOnce(new UpstreamUnavailableError())
+      .mockResolvedValueOnce(candle(9.8));
+    const body = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(body.comparison).toMatchObject({
+      status: 'available',
+      methodology: 'same_pair_prior_close_v2',
+      peerPool: { poolAddress: second, close: '9.8' },
+      candidatesConsidered: 2,
+      candidatesQualified: 1,
+      alternativesFailed: 1,
+      alternativeOutcome: 'only',
+      alternativesTiedAtBest: 1,
+      actualVsAlternative: 'less_favorable',
+    });
+  });
+
+  it('distinguishes NO_ALIGNED_PEER_CANDLE from PEER_DATA_UNAVAILABLE in v2', async () => {
+    const { app, provider } = setup();
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockResolvedValueOnce(candle(10, minute - 60))
+      .mockResolvedValueOnce(candle(10, minute - 60));
+    const missing = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(missing.comparison).toEqual({ status: 'unavailable', reason: 'NO_ALIGNED_PEER_CANDLE' });
+
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockRejectedValueOnce(new UpstreamUnavailableError())
+      .mockResolvedValueOnce(candle(10, minute - 60));
+    const failed = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(failed.comparison).toEqual({ status: 'unavailable', reason: 'PEER_DATA_UNAVAILABLE' });
+  });
+
+  it('classifies missing or mismatched alternative meta as failed in v2 while leaving v1 unchanged', async () => {
+    const { app, provider } = setup();
+    const missingMeta = { data: { attributes: { ohlcv_list: [[minute, 9.8, 9.8, 9.8, 9.8, 10]] } } };
+    const swappedMeta = {
+      data: { attributes: { ohlcv_list: [[minute, 9.8, 9.8, 9.8, 9.8, 10]] } },
+      meta: { base: { address: quote }, quote: { address: base } },
+    };
+
+    // v2: all peers missing/mismatched meta -> PEER_DATA_UNAVAILABLE (never NO_ALIGNED_PEER_CANDLE)
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockResolvedValueOnce(missingMeta)
+      .mockResolvedValueOnce(swappedMeta);
+    const unavailable = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(unavailable.comparison).toEqual({ status: 'unavailable', reason: 'PEER_DATA_UNAVAILABLE' });
+
+    // v2: 1 missing meta + 1 qualified -> available with alternativesFailed: 1
+    provider.tokenPools.mockResolvedValueOnce(peers(first, second));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockResolvedValueOnce(missingMeta)
+      .mockResolvedValueOnce(candle(9.7));
+    const available = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse, comparisonVersion: 2 })),
+      200,
+    );
+    expect(available.comparison).toMatchObject({
+      status: 'available',
+      alternativesFailed: 1,
+      alternativeOutcome: 'only',
+      peerPool: { poolAddress: second, close: '9.7' },
+    });
+
+    // v1 unchanged: missing/mismatched meta treated as not_aligned -> NO_ALIGNED_PEER_CANDLE
+    provider.tokenPools.mockResolvedValueOnce(peers(first));
+    provider.poolOhlcv
+      .mockResolvedValueOnce(candle(10))
+      .mockResolvedValueOnce(missingMeta);
+    const v1 = await assertResponse(
+      await app.fetch(request(path, { walletAddress: wallets.active, tradeId: ids.buyWorse })),
+      200,
+    );
+    expect(v1.comparison).toEqual({ status: 'unavailable', reason: 'NO_ALIGNED_PEER_CANDLE' });
+  });
+});

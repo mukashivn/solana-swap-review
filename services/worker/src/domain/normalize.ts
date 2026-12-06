@@ -11,6 +11,11 @@ export const TRADE_LIMIT = 30;
 export const tradeIdSchema = z.string().min(1).max(240);
 export const walletAddressSchema = z.custom<string>(isAddress);
 export const analysisRequestSchema = z.strictObject({ walletAddress: walletAddressSchema, tradeId: tradeIdSchema });
+export const poolComparisonRequestSchema = z.strictObject({
+  walletAddress: walletAddressSchema,
+  tradeId: tradeIdSchema,
+  comparisonVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+});
 const wireTime = z.iso.datetime({ offset: true });
 
 export function asRecord(value: unknown): Record<string, unknown> | undefined {

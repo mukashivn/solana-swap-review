@@ -32,8 +32,8 @@ export function WalletLookupForm({ onLookup, initialAddress = '', serverError, a
   return (
     <section className="lookup-card" aria-labelledby={`${id}-heading`}>
       <div className="lookup-mark"><Icon name="candlestick" size={26} /></div>
-      <h1 id={`${id}-heading`}>Review your Solana swaps</h1>
-      <p className="lookup-intro">Paste a public Solana wallet address to inspect recent pool trades.</p>
+      <h1 id={`${id}-heading`}>Review recent Solana pool trades</h1>
+      <p className="lookup-intro">Paste a public wallet address to inspect recent pool trades and compare their execution prices with historical pool prices.</p>
       <form onSubmit={submit} noValidate>
         <label htmlFor={id}>Public wallet address</label>
         <div className="address-field">
@@ -43,7 +43,7 @@ export function WalletLookupForm({ onLookup, initialAddress = '', serverError, a
             aria-invalid={!!error} aria-describedby={`${id}-hint${error ? ` ${id}-error` : ''}`}
             onChange={(event) => { setAddress(event.target.value); setEdited(true); setLocalError(''); }} />
         </div>
-        <p id={`${id}-hint`} className="muted address-hint">Read-only. No wallet connection or signing required.</p>
+        <p id={`${id}-hint`} className="muted address-hint">7-day lookback · No wallet connection required</p>
         {error && <p id={`${id}-error`} className="field-error" role="alert"><Icon name="alert" size={16} /> {error}</p>}
         <div className="lookup-actions">
           <button className="button button-primary" type="submit"><Icon name="search" size={18} /> Analyze wallet</button>

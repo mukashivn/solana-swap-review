@@ -18,7 +18,9 @@ const jsonSchema = (path: string, method: 'get' | 'post') => ajv.compile({
 const validates = { '/health': jsonSchema('/health', 'get'), '/wallet-trades': jsonSchema('/wallet-trades', 'post'), '/trade-analysis': jsonSchema('/trade-analysis', 'post') };
 const validateError = ajv.compile({ components: openapi.components, $ref: '#/components/schemas/ErrorEnvelope' });
 
-function setup({ liveEnabled = true, rateAllowed = true, orientationVerified = true }: { liveEnabled?: boolean; rateAllowed?: boolean; orientationVerified?: boolean } = {}) {
+function setup({ liveEnabled = true, rateAllowed = true, orientationVerified = true, poolComparisonEnabled = false, pairPoolComparisonEnabled = false }: {
+  liveEnabled?: boolean; rateAllowed?: boolean; orientationVerified?: boolean; poolComparisonEnabled?: boolean; pairPoolComparisonEnabled?: boolean;
+} = {}) {
   const synthetic = createSyntheticProvider();
   const provider = { walletTrades: vi.fn(synthetic.walletTrades), poolOhlcv: vi.fn(synthetic.poolOhlcv) };
   let now = SYNTHETIC_CLOCK_MS;
@@ -27,6 +29,7 @@ function setup({ liveEnabled = true, rateAllowed = true, orientationVerified = t
   const lookup = createWalletTradeLookup({ provider, clock, envKey: makeEnvKey(liveEnabled, 'synthetic') });
   const app = createApp({ clock, liveEnabled, limiter: { async limit() { return { success: rateAllowed }; } },
     walletTrades: createWalletTradesHandler(lookup), tradeAnalysis: createTradeAnalysisHandler(lookup, provider, { orientationVerified }),
+    poolComparisonEnabled, pairPoolComparisonEnabled,
   });
   const send = (path: string, init?: RequestInit) => app.fetch(new Request(`https://worker.example${path}`, init));
   const post = (path: string, value: unknown) => send(`/api/v1${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) });
@@ -67,6 +70,20 @@ describe('API transport and wallet list contract', () => {
     expect((await assertError(await send('/api/v1/wallet-trades'), 405, 'METHOD_NOT_ALLOWED')).headers.get('allow')).toBe('POST');
     expect((await assertError(await send('/api/v1/health', { method: 'POST' }), 405, 'METHOD_NOT_ALLOWED')).headers.get('allow')).toBe('GET');
     expect(provider.walletTrades).not.toHaveBeenCalled();
+  });
+
+  it('validates additive /health features against OpenAPI for POOL=false+PAIR=true and both enabled', async () => {
+    const pairOnly = setup({ poolComparisonEnabled: false, pairPoolComparisonEnabled: true });
+    expect(await assertOk(await pairOnly.send('/api/v1/health'), '/health')).toEqual({
+      status: 'ok',
+      features: { pairPoolComparison: true },
+    });
+
+    const both = setup({ poolComparisonEnabled: true, pairPoolComparisonEnabled: true });
+    expect(await assertOk(await both.send('/api/v1/health'), '/health')).toEqual({
+      status: 'ok',
+      features: { poolComparison: true, pairPoolComparison: true },
+    });
   });
 
   it('rejects non-JSON, malformed JSON, oversize, extra fields and bad Base58 before provider calls', async () => {

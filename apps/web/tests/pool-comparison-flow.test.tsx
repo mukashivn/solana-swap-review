@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useWalletReview } from '../src/features/wallet-review/hooks/useWalletReview';
 import { ApiError } from '../src/lib/api/errors';
-import { analyzePoolTrade, comparePools, getHealth, listWalletTrades, type PoolComparison, type WalletTrades } from '../src/lib/api/client';
+import { analyzePoolTrade, comparePools, getHealth, listWalletTrades, type PoolComparisonV2, type WalletTrades } from '../src/lib/api/client';
 import { available, deferred, flush, row } from './review-fixtures';
 
 // Exercise hook orchestration without a DOM dependency. Browser tests exercise React effects and UI.
@@ -52,7 +52,7 @@ const first = row('a');
 const second = row('b');
 const wallet = (walletAddress: string): WalletTrades => ({ walletAddress, network: 'solana', trades: [first, second],
   coverage: { source: 'coingecko_wallet_trades', lookbackDays: 7, asOf: first.occurredAt, capped: false, warnings: [] } });
-const result = (reason: 'NO_PEER_POOL' | 'PEER_DATA_UNAVAILABLE' = 'NO_PEER_POOL'): PoolComparison => ({
+const result = (reason: 'NO_PEER_POOL' | 'PEER_DATA_UNAVAILABLE' = 'NO_PEER_POOL'): PoolComparisonV2 => ({
   trade: first, comparison: { status: 'unavailable', reason },
 });
 const render = () => hooks.render(() => useWalletReview(false));
@@ -121,7 +121,7 @@ it('restores a reusable result on returning to its trade without a new request',
 });
 
 it.each(['trade', 'wallet', 'search', 'refresh'] as const)('aborts and discards late comparison after %s changes', async change => {
-  const late = deferred<PoolComparison>();
+  const late = deferred<PoolComparisonV2>();
   vi.mocked(comparePools).mockReturnValue(late.promise);
   await render().loadWallet('wallet');
   (await selectFirst()).compareSelectedTrade();

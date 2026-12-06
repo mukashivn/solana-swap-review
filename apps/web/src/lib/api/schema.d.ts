@@ -63,8 +63,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Compare an eligible wallet row with two historical same-pair closes. Returns 404 when disabled. */
+        /** @description Compare an eligible wallet row with historical same-pair closes (v1 up to 2 eligible candidates, first aligned; v2 via comparisonVersion 2 selects the most favorable of up to 3 alternatives). Returns 404 when disabled. */
         post: operations["comparePools"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/token-metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Display-only token labels for mints of one recent wallet list, addressed by an opaque short-lived reference issued by `/wallet-trades`. At most 1 upstream batch of 30 mints. A missing, expired or already used reference returns 200 with empty labels. Labels never affect matching or analysis. */
+        post: operations["getTokenMetadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pair-pool-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Read-only minute-lead comparison of up to 3 pools for an exact mint pair over the last 15 or 60 closed UTC minutes. Discovery scope is reported per searched token side. At most 2 discovery pages + 3 OHLCV upstream calls (the second page is added by two-side discovery). Returns 404 when disabled. */
+        post: operations["comparePairPools"];
         delete?: never;
         options?: never;
         head?: never;
@@ -96,6 +130,131 @@ export interface components {
             gapVsActualBps: components["schemas"]["Decimal"];
             gapVsPeerBps: components["schemas"]["Decimal"];
             poolCloseDiffBps: components["schemas"]["Decimal"];
+        };
+        PoolComparisonRequest: {
+            walletAddress: components["schemas"]["Address"];
+            tradeId: components["schemas"]["TradeId"];
+            /**
+             * @description Optional server-side methodology selector (defaults to 1 when omitted).
+             * @default 1
+             * @enum {unknown}
+             */
+            comparisonVersion?: 1 | 2;
+        };
+        AvailablePoolComparisonV2: {
+            /** @constant */
+            status: "available";
+            /** @constant */
+            methodology: "same_pair_prior_close_v2";
+            /** @enum {unknown} */
+            direction: "buy_base" | "sell_base";
+            baseMint: components["schemas"]["Address"];
+            quoteMint: components["schemas"]["Address"];
+            referenceAt: components["schemas"]["UtcDateTime"];
+            executedPrice: components["schemas"]["Decimal"];
+            actualPool: components["schemas"]["ComparedPool"];
+            peerPool: components["schemas"]["ComparedPool"];
+            gapVsActualBps: components["schemas"]["Decimal"];
+            gapVsPeerBps: components["schemas"]["Decimal"];
+            poolCloseDiffBps: components["schemas"]["Decimal"];
+            candidatesConsidered: number;
+            candidatesQualified: number;
+            alternativesFailed: number;
+            /** @enum {unknown} */
+            alternativeOutcome: "best" | "only" | "tie";
+            alternativesTiedAtBest: number;
+            /** @enum {unknown} */
+            actualVsAlternative: "more_favorable" | "equal" | "less_favorable";
+        };
+        PairComparisonRequest: {
+            sellMint: components["schemas"]["Address"];
+            buyMint: components["schemas"]["Address"];
+            /** @enum {unknown} */
+            windowMinutes: 15 | 60;
+        };
+        PairComparisonPool: {
+            poolAddress: components["schemas"]["Address"];
+            dex: string | null;
+            /** @description 1-based admission order among selected pools only. Not provider order and not a frequency rank. */
+            selectionOrder: number;
+            /** @enum {unknown} */
+            status: "compared" | "failed" | "skipped" | "no_data";
+            /** @enum {unknown} */
+            directionSource?: "recorded" | "recent_swaps";
+            /** @enum {unknown} */
+            failureReason: "UPSTREAM_ERROR" | "ORIENTATION_UNVERIFIED" | "DEADLINE" | null;
+            minutesWithData: number;
+            minutesLed: number;
+            rank: number | null;
+        };
+        /** @description Exact-pair pool disclosed outside comparison, including candidates with an unsuccessful optional direction check. */
+        PairNotComparedPool: {
+            poolAddress: components["schemas"]["Address"];
+            dex: string | null;
+            /** @enum {unknown} */
+            reason: "ORIENTATION_UNVERIFIED" | "SELECTION_CAP" | "NO_RECENT_SWAPS" | "NEAR_PARITY" | "SWAPS_DISAGREE" | "SWAP_PAIR_MISMATCH" | "RUNTIME_SELECTION_CAP" | "CHECK_SKIPPED" | "CHECK_UNAVAILABLE";
+        };
+        PairSharedMinutePool: {
+            poolAddress: components["schemas"]["Address"];
+            close: components["schemas"]["Decimal"];
+            gapFromHighest: components["schemas"]["Decimal"];
+            /** @description True for every pool tied at the exact maximum close. */
+            isHighest: boolean;
+        };
+        /** @description Historical closes at the latest closed UTC minute every compared pool has. Units: buy token per 1 sell token. Gap = highest close minus the pool's close. Not a live quote, executable price or savings claim. */
+        PairLatestSharedMinute: {
+            closedAt: components["schemas"]["UtcDateTime"];
+            pools: components["schemas"]["PairSharedMinutePool"][];
+        };
+        /** @description Latest historical close of the only usable pool. Not comparative, no gap and no rank. */
+        PairSinglePoolClose: {
+            poolAddress: components["schemas"]["Address"];
+            closedAt: components["schemas"]["UtcDateTime"];
+            close: components["schemas"]["Decimal"];
+        };
+        PairDiscoverySide: {
+            /** @enum {unknown} */
+            side: "sell" | "buy";
+            /** @enum {unknown} */
+            status: "success" | "unavailable";
+            rowsSearched: number;
+        };
+        /** @description What the pool search covered. Not network-wide: `uniqueMatches` counts exact-pair pools within the searched rows only. An `unavailable` side was not searched and is never an empty result. */
+        PairDiscoveryScope: {
+            sides: components["schemas"]["PairDiscoverySide"][];
+            uniqueMatches: number;
+        };
+        PairComparisonResult: {
+            /** @enum {unknown} */
+            status: "available" | "partial" | "insufficient_data";
+            /** @constant */
+            methodology: "pair_minute_lead_v1";
+            sellMint: components["schemas"]["Address"];
+            buyMint: components["schemas"]["Address"];
+            /** @constant */
+            priceUnit: "buy_per_sell";
+            windowStart: components["schemas"]["UtcDateTime"];
+            windowEnd: components["schemas"]["UtcDateTime"];
+            /** @enum {unknown} */
+            requestedMinutes: 15 | 60;
+            commonMinutes: number;
+            tieMinutes: number;
+            /** @enum {unknown} */
+            minimumCommonMinutes: 8 | 30;
+            poolsChecked: number;
+            poolsCompared: number;
+            poolsFailed: number;
+            ranked: boolean;
+            /** @enum {unknown} */
+            insufficientReason: "NO_POOLS" | "NO_VERIFIED_POOLS" | "NO_USABLE_POOLS" | "SINGLE_POOL" | "LOW_COMMON_MINUTES" | null;
+            pools: components["schemas"]["PairComparisonPool"][];
+            /** @description Actual provider dispatches in runtime direction mode only. */
+            upstreamCalls?: number;
+            /** @description Unique exact-pair candidates excluded from comparison, never overlapping `pools`. */
+            notCompared: components["schemas"]["PairNotComparedPool"][];
+            discovery: components["schemas"]["PairDiscoveryScope"];
+            latestSharedMinute: components["schemas"]["PairLatestSharedMinute"] | null;
+            singlePoolClose: components["schemas"]["PairSinglePoolClose"] | null;
         };
         UnavailablePoolComparison: {
             /** @constant */
@@ -137,7 +296,25 @@ export interface components {
             tokenOut: components["schemas"]["TokenAmount"];
             reportedVolumeUsd: components["schemas"]["Decimal"] | null;
         };
+        /** @description Provider-supplied display text for one exact mint. Not verified, never used for matching. */
+        TokenLabel: {
+            mint: components["schemas"]["Address"];
+            symbol: string | null;
+            name: string | null;
+            /** @constant */
+            source: "provider";
+        };
+        TokenMetadataRequest: {
+            snapshotRef: string;
+        };
+        TokenMetadataResponse: {
+            labels: components["schemas"]["TokenLabel"][];
+        };
         WalletTrades: {
+            /** @description Cached provider labels for non-curated mints in `trades`. Display only. */
+            tokenLabels?: components["schemas"]["TokenLabel"][];
+            /** @description Opaque single-use reference for `/token-metadata`, present when uncached labels may be fetched. */
+            metadataRef?: string;
             walletAddress: components["schemas"]["Address"];
             /** @constant */
             network: "solana";
@@ -222,7 +399,10 @@ export interface operations {
                         status: "ok";
                         features?: {
                             /** @constant */
-                            poolComparison: true;
+                            poolComparison?: true;
+                            pairPoolComparison?: boolean;
+                            /** @constant */
+                            runtimePoolDirection?: true;
                         };
                     };
                 };
@@ -291,7 +471,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AnalysisRequest"];
+                "application/json": components["schemas"]["PoolComparisonRequest"];
             };
         };
         responses: {
@@ -303,8 +483,58 @@ export interface operations {
                 content: {
                     "application/json": {
                         trade: components["schemas"]["PoolTrade"];
-                        comparison: components["schemas"]["AvailablePoolComparison"] | components["schemas"]["UnavailablePoolComparison"];
+                        comparison: components["schemas"]["AvailablePoolComparison"] | components["schemas"]["AvailablePoolComparisonV2"] | components["schemas"]["UnavailablePoolComparison"];
                     };
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    getTokenMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TokenMetadataRequest"];
+            };
+        };
+        responses: {
+            /** @description Provider labels for the referenced mints that are currently known. May be empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenMetadataResponse"];
+                };
+            };
+            default: components["responses"]["ApiError"];
+        };
+    };
+    comparePairPools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PairComparisonRequest"];
+            };
+        };
+        responses: {
+            /** @description Comparison result (available, partial or insufficient_data). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PairComparisonResult"];
                 };
             };
             default: components["responses"]["ApiError"];

@@ -1,4 +1,12 @@
+# Copy to services/worker/.dev.vars (git-ignored). Values here override wrangler.jsonc during `wrangler dev`.
+# CoinGecko Pro (Analyst) key. Server-side only, never put it in a VITE_* variable.
 COINGECKO_API_KEY=replace_with_analyst_key
+# true allows live CoinGecko calls. false or a placeholder key means no upstream calls.
 LIVE_ANALYSIS_ENABLED=true
-# Keep off except during authorized local or preview verification.
-POOL_COMPARISON_ENABLED=false
+# Same-pair comparison in Trade Detail.
+POOL_COMPARISON_ENABLED=true
+# Compare Pools route and tab.
+PAIR_POOL_COMPARISON_ENABLED=true
+# Runtime direction check from recent swaps. Adds up to 3 trade reads per comparison.
+# Deployed config keeps this "false" until preview checks pass; set true for local testing.
+RUNTIME_DIRECTION_ENABLED=false

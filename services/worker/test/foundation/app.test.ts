@@ -80,6 +80,69 @@ describe('Worker deadline', () => {
   });
 });
 
+describe('Pair pool comparison switch', () => {
+  const pairBody = JSON.stringify({
+    sellMint: 'So11111111111111111111111111111111111111112',
+    buyMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    windowMinutes: 15,
+  });
+
+  it.each([undefined, false])('returns 404 before limiter and omits flag when gate is %s', async (enabled) => {
+    const handler = vi.fn(async () => ({ status: 'insufficient_data' }));
+    const limiter = { limit: vi.fn(async () => ({ success: true })) };
+    const app = createApp({
+      clock: () => 0, liveEnabled: true, limiter, pairPoolComparison: handler,
+      ...(enabled === undefined ? {} : { pairPoolComparisonEnabled: enabled }),
+    });
+    const res = await app.fetch(post('pair-pool-comparison', pairBody));
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: { code: 'NOT_FOUND' } });
+    expect((await app.fetch(endpoint('pair-pool-comparison'))).status).toBe(404);
+    expect(await (await app.fetch(endpoint('health'))).json()).toEqual({ status: 'ok' });
+    expect(limiter.limit).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'false', 'TRUE', 'true'])('applies Worker PAIR_POOL_COMPARISON_ENABLED=%s to health and dispatch', async (binding) => {
+    const limit = vi.fn(async () => ({ success: true }));
+    const readCredential = vi.fn(() => undefined);
+    const env = {
+      ...(binding === undefined ? {} : { PAIR_POOL_COMPARISON_ENABLED: binding }),
+      LIVE_ANALYSIS_ENABLED: 'true',
+      get COINGECKO_API_KEY() { return readCredential(); },
+      ANALYSIS_LIMITER: { limit },
+    } as unknown as Env;
+    const h = await worker.fetch(endpoint('health'), env);
+    expect(await h.json()).toEqual(binding === 'true' ? { status: 'ok', features: { pairPoolComparison: true } } : { status: 'ok' });
+    expect(h.headers.get('Cache-Control')).toBe('no-store');
+    expect(readCredential).not.toHaveBeenCalled();
+    const res = await worker.fetch(endpoint('pair-pool-comparison'), env);
+    expect(res.status).toBe(binding === 'true' ? 405 : 404);
+    if (res.status === 405) expect(res.headers.get('Allow')).toBe('POST');
+    if (binding !== 'true') expect(readCredential).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+  });
+
+  it('enforces POST-only, rate limiter and no-store when enabled', async () => {
+    const handler = vi.fn(async (_: unknown, scope: RequestScope) => {
+      scope.analysisOutcome = 'available';
+      return { status: 'available' };
+    });
+    const limiter = { limit: vi.fn(async () => ({ success: true })) };
+    const log = vi.fn();
+    const app = createApp({ clock: () => 0, liveEnabled: true, pairPoolComparisonEnabled: true, limiter, log, pairPoolComparison: handler });
+    const getRes = await app.fetch(endpoint('pair-pool-comparison'));
+    expect(getRes.status).toBe(405);
+    expect(getRes.headers.get('Allow')).toBe('POST');
+    const okRes = await app.fetch(post('pair-pool-comparison', pairBody));
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('Cache-Control')).toBe('no-store');
+    expect(limiter.limit).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenLastCalledWith(expect.objectContaining({ route: 'pair-pool-comparison', statusClass: 2 }));
+  });
+});
+
 const comparisonInput = { walletAddress: '11111111111111111111111111111111', tradeId: 'synthetic-trade-id' };
 const comparisonBody = JSON.stringify(comparisonInput);
 
@@ -186,6 +249,7 @@ describe('Pool comparison switch', () => {
 describe('Route-specific deadline scope', () => {
   it.each([
     ['pool-comparison', comparisonBody, 10_000],
+    ['pair-pool-comparison', JSON.stringify({ sellMint: 'So11111111111111111111111111111111111111112', buyMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', windowMinutes: 15 }), 10_000],
     ['wallet-trades', '{}', 8_000],
     ['trade-analysis', comparisonBody, 8_000],
   ] as const)('exposes and enforces the %s route deadline', async (route, body, duration) => {
@@ -198,6 +262,7 @@ describe('Route-specific deadline scope', () => {
       };
       const app = createApp({ clock: Date.now, liveEnabled: true, limiter: { limit: async () => ({ success: true }) },
         walletTrades: handler, tradeAnalysis: handler, poolComparisonEnabled: true, poolComparison: handler,
+        pairPoolComparisonEnabled: true, pairPoolComparison: handler,
       });
       const pending = app.fetch(post(route, body));
       await vi.advanceTimersByTimeAsync(duration - 3000);

@@ -71,3 +71,58 @@ export function displayComparison(gapBps: string, reportedVolumeUsd: string | nu
   return { tone, bps: `${formatSigned(gap, 1)} bps`, percent: `${formatSigned(percent, 3)}%`,
     absolutePercent: `${percent.abs().toFixed(3)}%`, usd, missingVolume: !volume?.gt(0) };
 }
+
+function formatAdaptivePercent(pct: Decimal): string {
+  if (pct.isZero()) return '0';
+  const rounded2 = pct.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+  if (rounded2.gte('0.01')) {
+    return rounded2.toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
+  }
+  const sig = pct.toSignificantDigits(2, Decimal.ROUND_HALF_UP);
+  if (sig.isZero()) return '0';
+  return sig.toFixed();
+}
+
+export type RelativePriceSummary = {
+  relation: 'above' | 'below' | 'equal';
+  rowSentence: string;
+  detailSentence: string;
+};
+
+/** Computes direction-aware above/below wording directly from executedPrice vs referenceClose (never gapBps sign). */
+export function formatPriceRelativeSummary({
+  executedPrice,
+  referenceClose,
+  dexLabel,
+}: {
+  executedPrice: string;
+  referenceClose: string;
+  dexLabel: string | null;
+}): RelativePriceSummary {
+  const executed = new DisplayDecimal(executedPrice);
+  const reference = new DisplayDecimal(referenceClose);
+  const target = dexLabel?.trim() ? `${dexLabel.trim()}'s prior close` : "this pool's prior close";
+  const cmp = executed.cmp(reference);
+  if (cmp === 0) {
+    return {
+      relation: 'equal',
+      rowSentence: `Matched ${target}`,
+      detailSentence: `Your fill price matched ${target}`,
+    };
+  }
+  const relation: 'above' | 'below' = cmp > 0 ? 'above' : 'below';
+  const pct = executed.minus(reference).abs().div(reference).times(100);
+  const formatted = formatAdaptivePercent(pct);
+  if (formatted === '0') {
+    return {
+      relation,
+      rowSentence: `0% ${relation} ${target}`,
+      detailSentence: `Your fill price was 0% ${relation} ${target}`,
+    };
+  }
+  return {
+    relation,
+    rowSentence: `${formatted}% ${relation} ${target}`,
+    detailSentence: `Your fill price was ${formatted}% ${relation} ${target}`,
+  };
+}

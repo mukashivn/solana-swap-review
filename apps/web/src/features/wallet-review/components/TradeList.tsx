@@ -3,17 +3,19 @@ import type { KeyboardEvent } from 'react';
 import { Attribution } from '../../../components/Attribution';
 import { Icon } from '../../../components/Icons';
 import type { AnalysisResult, PoolTrade, WalletTrades } from '../types';
-import { formatBps, formatDecimal, formatUpdatedAgo, formatUtc, gapTone } from '../utils/formatting';
+import { formatDecimal, formatPriceRelativeSummary, formatUpdatedAgo, formatUtc, gapTone } from '../utils/formatting';
 import { groupTrades } from '../utils/tradeGroups';
-import { tokenLabel, tokenSymbol } from '../utils/tokenMetadata';
+import { shortenAddress } from '../utils/address';
+import { describeToken, isCuratedToken } from '../utils/tokenMetadata';
 import { CopyIdentifier } from './CopyIdentifier';
+import { TokenName, useTokenLabels } from './TokenName';
 
 export function SwapAmounts({ trade }: { trade: PoolTrade }) {
   return (
     <span className="swap-amounts mono">
-      <span>{formatDecimal(trade.tokenIn.amount)} {tokenLabel(trade.tokenIn.mint)}</span>
-      <span className="swap-arrow" aria-hidden="true">→</span><span className="sr-only"> exchanged for </span>
-      <span>{formatDecimal(trade.tokenOut.amount)} {tokenLabel(trade.tokenOut.mint)}</span>
+      <span><span className="swap-side">Sold</span> {formatDecimal(trade.tokenIn.amount)} <TokenName mint={trade.tokenIn.mint} /></span>
+      <span className="swap-arrow" aria-hidden="true">→</span>
+      <span><span className="swap-side">Received</span> {formatDecimal(trade.tokenOut.amount)} <TokenName mint={trade.tokenOut.mint} /></span>
     </span>
   );
 }
@@ -59,7 +61,8 @@ export function TradeList({ data, inspected, activeId, onSelect, onRefresh }: Pr
   const trades = data.trades;
   const groups = groupTrades(trades);
   const indexes = new Map(groups.flatMap(group => group.legs).map((trade, i) => [trade.id, i]));
-  const unknownMints = [...new Set(trades.flatMap(trade => [trade.tokenIn.mint, trade.tokenOut.mint]))].filter(mint => !tokenSymbol(mint));
+  const labels = useTokenLabels();
+  const unnamedMints = [...new Set(trades.flatMap(trade => [trade.tokenIn.mint, trade.tokenOut.mint]))].filter(mint => !isCuratedToken(mint));
   const tabId = trades.some((trade) => trade.id === focusedId) ? focusedId : activeId ?? trades[0]?.id;
 
   function handleKeys(event: KeyboardEvent<HTMLDivElement>, trade: PoolTrade, index: number) {
@@ -90,12 +93,20 @@ export function TradeList({ data, inspected, activeId, onSelect, onRefresh }: Pr
         </div>
       </div>
       <p className="muted list-subtitle">Select a pool trade to inspect its execution.</p>
+      <p className="muted list-subtitle">Percentages compare a fill with the same pool's prior close. They are not a fee, profit or loss.</p>
       <div ref={listbox} role="listbox" aria-labelledby="list-heading" aria-describedby="trade-coverage" className="trade-options">
         {groups.map(({ signature, legs }) => {
           const shared = legs.length > 1;
           const options = legs.map(trade => {
             const analysis = inspected.get(trade.id)?.analysis;
             const tone = analysis?.status === 'available' ? gapTone(analysis.gapBps) : undefined;
+            const summary = analysis?.status === 'available'
+              ? formatPriceRelativeSummary({
+                  executedPrice: analysis.executedPrice,
+                  referenceClose: analysis.referencePrice,
+                  dexLabel: trade.dex,
+                }).rowSentence
+              : undefined;
             return (
               <div key={trade.id} className="trade-option" role="option" aria-selected={trade.id === activeId}
                 tabIndex={trade.id === tabId ? 0 : -1} onFocus={() => setFocusedId(trade.id)}
@@ -110,22 +121,24 @@ export function TradeList({ data, inspected, activeId, onSelect, onRefresh }: Pr
                   {shared && <span className="pill">Shared signature</span>}
                   {trade.reportedVolumeUsd !== null && <span className="muted">${formatDecimal(trade.reportedVolumeUsd)} USD</span>}
                   <span className={`inspect-cue${tone ? ` tone-${tone}` : ''}`}>
-                    {analysis?.status === 'available' ? `Inspected · ${formatBps(analysis.gapBps)} · ${tone === 'better' ? 'Better' : tone === 'worse' ? 'Worse' : 'Matches reference'}`
-                      : analysis?.status === 'unavailable' ? 'Inspected · Unavailable' : 'Inspect →'}
+                    {summary ?? (analysis?.status === 'unavailable' ? 'Inspected · Unavailable' : 'Inspect →')}
                   </span>
                 </div>
               </div>
             );
           });
-          return shared ? <div key={signature} className="trade-group" role="group" aria-label={`Transaction ${signature}, ${legs.length} legs`}>
-            <p aria-hidden="true" className="trade-group-label">Transaction · {legs.length} legs</p>
+          return shared ? <div key={signature} className="trade-group" role="group" aria-label={`Transaction ${signature}, ${legs.length} indexed legs`}>
+            <p aria-hidden="true" className="trade-group-label">{legs.length} indexed legs in this transaction</p>
             {options}
           </div> : options[0];
         })}
       </div>
-      {unknownMints.length > 0 && <details className="mint-copy-list">
-        <summary>Copy token mint addresses ({unknownMints.length})</summary>
-        <ul>{unknownMints.map(mint => <li key={mint}><CopyIdentifier name={`mint ${tokenLabel(mint)}`} value={mint} /></li>)}</ul>
+      {unnamedMints.length > 0 && <details className="mint-copy-list">
+        <summary>Copy token mint addresses ({unnamedMints.length})</summary>
+        <ul>{unnamedMints.map(mint => {
+          const display = describeToken(mint, labels);
+          return <li key={mint}>{display.kind === 'provider' && <><span className="token-provider" title={display.title}>{display.text}</span>{' '}</>}<CopyIdentifier name={`mint ${shortenAddress(mint)}`} value={mint} /></li>;
+        })}</ul>
       </details>}
       <CoverageNotice coverage={data.coverage} />
     </section>

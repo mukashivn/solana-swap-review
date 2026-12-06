@@ -16,7 +16,7 @@ test('explicit review uses the existing POST, bounds the sample and opens snapsh
   if (!mobile) await expect(page.getByText('Estimated vs prior pool close')).toBeVisible();
   expect(bodies).toHaveLength(mobile ? 0 : 1);
   await page.getByRole('button', {name:'Review up to 5 recent pool trades'}).click();
-  await expect(page.getByText(/Review complete/)).toBeVisible();
+  await expect(page.getByText(/Review (?:complete|partial)/)).toBeVisible();
   const sample = page.getByRole('list', {name:'Sample outcomes'});
   const open = sample.getByRole('button');
   await expect(open).toHaveCount(5);
@@ -60,12 +60,12 @@ for (const [mode, copy] of [
     await page.getByLabel(/wallet address/i).fill(SYNTHETIC_WALLETS.active);
     await page.getByRole('button', {name:'Analyze wallet'}).click();
     await page.getByRole('button', {name:'Review up to 5 recent pool trades'}).click();
-    await expect(page.getByText(/Review complete/)).toBeVisible();
+    await expect(page.getByText(/Review (?:complete|partial)/)).toBeVisible();
     await expect(page.getByText(copy, {exact:mode !== 'partial'})).toBeVisible();
     if (mode === 'partial') {
       expect(posts).toBeLessThanOrEqual(3);
       const skipped = page.getByRole('list', {name:'Sample outcomes'}).getByRole('listitem').filter({hasText:'Not analysed.'}).first();
-      await skipped.getByRole('button').click();
+      await skipped.getByRole('button', { name: 'Open review' }).click();
       const before = posts;
       await page.getByRole('button', {name:'Analyse this trade'}).click();
       await expect.poll(() => posts).toBe(before + 1);
@@ -125,10 +125,10 @@ test('opening a recorded service outage sends no POST until explicit retry', asy
   await page.getByRole('button', {name: 'Analyze wallet'}).click();
   if ((page.viewportSize()?.width ?? 1440) >= 1024) await expect(page.getByText('Estimated vs prior pool close')).toBeVisible();
   await page.getByRole('button', {name: 'Review up to 5 recent pool trades'}).click();
-  await expect(page.getByText(/Review complete/)).toBeVisible();
+  await expect(page.getByText(/Review (?:complete|partial)/)).toBeVisible();
   const row = page.getByRole('list', {name: 'Sample outcomes'}).getByRole('listitem').filter({has: page.getByText('Live analysis is currently offline.', {exact: true})});
   const before = [...posts];
-  await row.getByRole('button').click();
+  await row.getByRole('button', { name: 'Open review' }).click();
   const detail = page.getByRole('region', {name: 'Trade Detail'});
   await expect(detail.getByRole('heading', {name: 'Live analysis is currently offline'})).toBeVisible();
   expect(posts).toEqual(before);
@@ -164,25 +164,28 @@ test('ranks positive displayed gaps with per-row estimates and evidence inside r
   await page.getByRole('button', {name: 'Analyze wallet'}).click();
   const panel = page.getByRole('region', {name: 'Recent trade review'});
   await panel.getByRole('button', {name: 'Review up to 5 recent pool trades'}).click();
-  await expect(panel.getByRole('status')).toHaveText('Review complete. 5 of 5 analysed.');
+  await expect(panel.getByRole('status').first()).toHaveText('Review complete. 5 of 5 settled.');
   const ranked = panel.getByRole('list', {name: 'Ranked comparisons'}).getByRole('listitem');
   await expect(ranked).toHaveCount(3);
   const expected = [
-    [ids.sellBetter, '+24.2 bps', 'Approx. $2.42'],
-    [ids.sellWorse, '+24.2 bps', null],
-    [ids.unsupportedPair, '+10.0 bps', 'Approx. $0.01'],
+    [ids.sellBetter, 'Approx. $2.42'],
+    [ids.sellWorse, null],
+    [ids.unsupportedPair, 'Approx. $0.01'],
   ] as const;
-  for (const [index, [id, bps, usd]] of expected.entries()) {
+  for (const [index, [id, usd]] of expected.entries()) {
     const row = ranked.nth(index);
-    await expect(row.getByText(`${bps} vs prior pool close`, {exact: false})).toBeVisible();
+    await expect(row.getByText(/Matched .+ prior close|below|above/i)).toBeVisible();
+    await expect(row.getByText(/\bbps\b/i)).toHaveCount(0);
     if (usd) await expect(row.getByText(usd, {exact: false})).toBeVisible();
     else await expect(row.getByText(/Approx\./)).toHaveCount(0);
     await expect(row.getByRole('link', {name: /Solana Explorer/})).toHaveAttribute('href', `https://explorer.solana.com/tx/${rows.get(id)!.signature}`);
   }
   const sample = panel.getByRole('list', {name: 'Sample outcomes'});
-  const neutralGap = sample.getByText('0.0 bps vs prior pool close', {exact: true});
-  await expect(neutralGap).toBeVisible();
-  const neutralRow = sample.getByRole('listitem').filter({has: neutralGap});
+  await expect(sample.getByText(/\bbps\b/i)).toHaveCount(0);
+  const neutralRow = sample.getByRole('listitem').filter({
+    has: page.locator(`a[href$="/${rows.get(ids.noPool)!.signature}"]`),
+  });
+  await expect(neutralRow).toHaveCount(1);
   await expect(neutralRow.getByText(/approx|\$/i)).toHaveCount(0);
   const sampled = sample.getByRole('listitem');
   await expect(sampled).toHaveCount(5);

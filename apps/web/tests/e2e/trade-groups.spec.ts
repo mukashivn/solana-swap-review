@@ -21,14 +21,14 @@ test('interleaved legs form one named group with flattened keyboard order', asyn
   await page.getByLabel(/wallet address/i).fill(SYNTHETIC_WALLETS.active);
   await page.getByRole('button', {name:'Analyze wallet'}).click();
   const list = page.getByRole('listbox');
-  const group = list.getByRole('group', {name:/3 legs/});
+  const group = list.getByRole('group', {name:/3 indexed legs/});
   await expect(group).toBeVisible();
   await expect(group.getByRole('option')).toHaveCount(3);
   expect(pools[0]).not.toBe(pools[1]);
   const routeMetrics = /\b(?:combined|aggregate|summed|route total|total route|route (?:price|gap|amount|estimate)|total (?:estimated )?USD)\b/i;
   await expect(group).not.toContainText(routeMetrics);
   // Only the group label and individual leg options may be rendered at group level.
-  await expect(group.locator(':scope > :not([role=option])')).toHaveText(['Transaction · 3 legs']);
+  await expect(group.locator(':scope > :not([role=option])')).toHaveText(['3 indexed legs in this transaction']);
   const options = list.getByRole('option');
   const mobile = (page.viewportSize()?.width ?? 1440) < 1024;
   if (!mobile) await expect(page.getByText('Estimated vs prior pool close')).toBeVisible();
