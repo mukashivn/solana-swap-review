@@ -1,0 +1,514 @@
+openapi: 3.1.0
+info:
+  title: Solana Swap Review API
+  version: 1.0.0
+  description: Same-origin, read-only API for the Long Tail hackathon demo.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      description: Liveness and enabled public feature flags. Never calls CoinGecko or reveals secret configuration.
+      responses:
+        '200':
+          description: Worker is running
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: {const: ok}
+                  features:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      poolComparison: {const: true}
+                      pairPoolComparison: {type: boolean}
+                      runtimePoolDirection: {const: true}
+  /wallet-trades:
+    post:
+      operationId: listWalletTrades
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletRequest'
+      responses:
+        '200':
+          description: Valid empty, complete or bounded list. Coverage is provider-indexed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTrades'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /trade-analysis:
+    post:
+      operationId: analyzePoolTrade
+      description: Resolve the row within the wallet's bounded list, then benchmark one pool trade. Accepts no client-supplied price, pool address or timestamp.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalysisRequest'
+      responses:
+        '200':
+          description: Trade with computed benchmark or clearly unavailable analysis.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trade, analysis]
+                properties:
+                  trade: {$ref: '#/components/schemas/PoolTrade'}
+                  analysis:
+                    oneOf:
+                      - $ref: '#/components/schemas/AvailableAnalysis'
+                      - $ref: '#/components/schemas/UnavailableAnalysis'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /pool-comparison:
+    post:
+      operationId: comparePools
+      description: Compare an eligible wallet row with historical same-pair closes (v1 up to 2 eligible candidates, first aligned; v2 via comparisonVersion 2 selects the most favorable of up to 3 alternatives). Returns 404 when disabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PoolComparisonRequest'
+      responses:
+        '200':
+          description: Trade with comparison or explicit unavailability.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [trade, comparison]
+                properties:
+                  trade: {$ref: '#/components/schemas/PoolTrade'}
+                  comparison:
+                    oneOf:
+                      - $ref: '#/components/schemas/AvailablePoolComparison'
+                      - $ref: '#/components/schemas/AvailablePoolComparisonV2'
+                      - $ref: '#/components/schemas/UnavailablePoolComparison'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /token-metadata:
+    post:
+      operationId: getTokenMetadata
+      description: >
+        Display-only token labels for mints of one recent wallet list, addressed by an opaque short-lived
+        reference issued by `/wallet-trades`. At most 1 upstream batch of 30 mints. A missing, expired or
+        already used reference returns 200 with empty labels. Labels never affect matching or analysis.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenMetadataRequest'
+      responses:
+        '200':
+          description: Provider labels for the referenced mints that are currently known. May be empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenMetadataResponse'
+        default:
+          $ref: '#/components/responses/ApiError'
+  /pair-pool-comparison:
+    post:
+      operationId: comparePairPools
+      description: >
+        Read-only minute-lead comparison of up to 3 pools for an exact mint pair over the last
+        15 or 60 closed UTC minutes. Discovery scope is reported per searched token side. At most 2 discovery
+        pages + 3 OHLCV upstream calls (the second page is added by two-side discovery).
+        Returns 404 when disabled.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairComparisonRequest'
+      responses:
+        '200':
+          description: Comparison result (available, partial or insufficient_data).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PairComparisonResult'
+        default:
+          $ref: '#/components/responses/ApiError'
+components:
+  responses:
+    ApiError:
+      description: See error mapping in error-matrix.md. All API responses are no-store.
+      headers:
+        Retry-After:
+          description: Seconds to wait on rate limit or temporary failure, if available.
+          schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    ComparedPool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, dex, close]
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        dex: {type: [string, 'null'], maxLength: 100}
+        close: {$ref: '#/components/schemas/Decimal'}
+    AvailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, referenceAt, executedPrice, actualPool, peerPool, gapVsActualBps, gapVsPeerBps, poolCloseDiffBps]
+      properties:
+        status: {const: available}
+        methodology: {const: same_pair_prior_close_v1}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        actualPool: {$ref: '#/components/schemas/ComparedPool'}
+        peerPool: {$ref: '#/components/schemas/ComparedPool'}
+        gapVsActualBps: {$ref: '#/components/schemas/Decimal'}
+        gapVsPeerBps: {$ref: '#/components/schemas/Decimal'}
+        poolCloseDiffBps: {$ref: '#/components/schemas/Decimal'}
+    PoolComparisonRequest:
+      type: object
+      additionalProperties: false
+      required: [walletAddress, tradeId]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+        tradeId: {$ref: '#/components/schemas/TradeId'}
+        comparisonVersion:
+          enum: [1, 2]
+          default: 1
+          description: Optional server-side methodology selector (defaults to 1 when omitted).
+    AvailablePoolComparisonV2:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, referenceAt, executedPrice, actualPool, peerPool,
+                 gapVsActualBps, gapVsPeerBps, poolCloseDiffBps,
+                 candidatesConsidered, candidatesQualified, alternativesFailed, alternativeOutcome, alternativesTiedAtBest, actualVsAlternative]
+      properties:
+        status: {const: available}
+        methodology: {const: same_pair_prior_close_v2}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        actualPool: {$ref: '#/components/schemas/ComparedPool'}
+        peerPool: {$ref: '#/components/schemas/ComparedPool'}
+        gapVsActualBps: {$ref: '#/components/schemas/Decimal'}
+        gapVsPeerBps: {$ref: '#/components/schemas/Decimal'}
+        poolCloseDiffBps: {$ref: '#/components/schemas/Decimal'}
+        candidatesConsidered: {type: integer, minimum: 1, maximum: 3}
+        candidatesQualified: {type: integer, minimum: 1, maximum: 3}
+        alternativesFailed: {type: integer, minimum: 0, maximum: 2}
+        alternativeOutcome: {enum: [best, only, tie]}
+        alternativesTiedAtBest: {type: integer, minimum: 1, maximum: 3}
+        actualVsAlternative: {enum: [more_favorable, equal, less_favorable]}
+    PairComparisonRequest:
+      type: object
+      additionalProperties: false
+      required: [sellMint, buyMint, windowMinutes]
+      properties:
+        sellMint: {$ref: '#/components/schemas/Address'}
+        buyMint: {$ref: '#/components/schemas/Address'}
+        windowMinutes: {enum: [15, 60]}
+    PairComparisonPool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, dex, selectionOrder, status, failureReason, minutesWithData, minutesLed, rank]
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        dex: {type: [string, 'null'], maxLength: 100}
+        selectionOrder: {type: integer, minimum: 1, maximum: 3, description: '1-based admission order among selected pools only. Not provider order and not a frequency rank.'}
+        status: {enum: [compared, failed, skipped, no_data]}
+        directionSource: {enum: [recorded, recent_swaps]}
+        failureReason: {enum: [UPSTREAM_ERROR, ORIENTATION_UNVERIFIED, DEADLINE, null]}
+        minutesWithData: {type: integer, minimum: 0, maximum: 60}
+        minutesLed: {type: integer, minimum: 0, maximum: 60}
+        rank: {type: [integer, 'null'], minimum: 1, maximum: 3}
+    PairNotComparedPool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, dex, reason]
+      description: Exact-pair pool disclosed outside comparison, including candidates with an unsuccessful optional direction check.
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        dex: {type: [string, 'null'], maxLength: 100}
+        reason: {enum: [ORIENTATION_UNVERIFIED, SELECTION_CAP, NO_RECENT_SWAPS, NEAR_PARITY, SWAPS_DISAGREE, SWAP_PAIR_MISMATCH, RUNTIME_SELECTION_CAP, CHECK_SKIPPED, CHECK_UNAVAILABLE]}
+    PairSharedMinutePool:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, close, gapFromHighest, isHighest]
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        close: {$ref: '#/components/schemas/Decimal'}
+        gapFromHighest: {$ref: '#/components/schemas/Decimal'}
+        isHighest: {type: boolean, description: "True for every pool tied at the exact maximum close."}
+    PairLatestSharedMinute:
+      type: object
+      additionalProperties: false
+      required: [closedAt, pools]
+      description: >
+        Historical closes at the latest closed UTC minute every compared pool has. Units: buy token per 1 sell token.
+        Gap = highest close minus the pool's close. Not a live quote, executable price or savings claim.
+      properties:
+        closedAt: {$ref: '#/components/schemas/UtcDateTime'}
+        pools:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items: {$ref: '#/components/schemas/PairSharedMinutePool'}
+    PairSinglePoolClose:
+      type: object
+      additionalProperties: false
+      required: [poolAddress, closedAt, close]
+      description: Latest historical close of the only usable pool. Not comparative, no gap and no rank.
+      properties:
+        poolAddress: {$ref: '#/components/schemas/Address'}
+        closedAt: {$ref: '#/components/schemas/UtcDateTime'}
+        close: {$ref: '#/components/schemas/Decimal'}
+    PairDiscoverySide:
+      type: object
+      additionalProperties: false
+      required: [side, status, rowsSearched]
+      properties:
+        side: {enum: [sell, buy]}
+        status: {enum: [success, unavailable]}
+        rowsSearched: {type: integer, minimum: 0, maximum: 20}
+    PairDiscoveryScope:
+      type: object
+      additionalProperties: false
+      required: [sides, uniqueMatches]
+      description: >
+        What the pool search covered. Not network-wide: `uniqueMatches` counts exact-pair pools within the
+        searched rows only. An `unavailable` side was not searched and is never an empty result.
+      properties:
+        sides:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items: {$ref: '#/components/schemas/PairDiscoverySide'}
+        uniqueMatches: {type: integer, minimum: 0, maximum: 40}
+    PairComparisonResult:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, sellMint, buyMint, priceUnit, windowStart, windowEnd, requestedMinutes,
+                 commonMinutes, tieMinutes, minimumCommonMinutes, poolsChecked, poolsCompared, poolsFailed,
+                 ranked, insufficientReason, pools, notCompared, discovery, latestSharedMinute, singlePoolClose]
+      properties:
+        status: {enum: [available, partial, insufficient_data]}
+        methodology: {const: pair_minute_lead_v1}
+        sellMint: {$ref: '#/components/schemas/Address'}
+        buyMint: {$ref: '#/components/schemas/Address'}
+        priceUnit: {const: buy_per_sell}
+        windowStart: {$ref: '#/components/schemas/UtcDateTime'}
+        windowEnd: {$ref: '#/components/schemas/UtcDateTime'}
+        requestedMinutes: {enum: [15, 60]}
+        commonMinutes: {type: integer, minimum: 0, maximum: 60}
+        tieMinutes: {type: integer, minimum: 0, maximum: 60}
+        minimumCommonMinutes: {enum: [8, 30]}
+        poolsChecked: {type: integer, minimum: 0, maximum: 3}
+        poolsCompared: {type: integer, minimum: 0, maximum: 3}
+        poolsFailed: {type: integer, minimum: 0, maximum: 3}
+        ranked: {type: boolean}
+        insufficientReason: {enum: [NO_POOLS, NO_VERIFIED_POOLS, NO_USABLE_POOLS, SINGLE_POOL, LOW_COMMON_MINUTES, null]}
+        pools:
+          type: array
+          maxItems: 3
+          items: {$ref: '#/components/schemas/PairComparisonPool'}
+        upstreamCalls: {type: integer, minimum: 0, maximum: 8, description: Actual provider dispatches in runtime direction mode only.}
+        notCompared:
+          type: array
+          maxItems: 40
+          description: Unique exact-pair candidates excluded from comparison, never overlapping `pools`.
+          items: {$ref: '#/components/schemas/PairNotComparedPool'}
+        discovery: {$ref: '#/components/schemas/PairDiscoveryScope'}
+        latestSharedMinute:
+          oneOf:
+            - {$ref: '#/components/schemas/PairLatestSharedMinute'}
+            - {type: 'null'}
+        singlePoolClose:
+          oneOf:
+            - {$ref: '#/components/schemas/PairSinglePoolClose'}
+            - {type: 'null'}
+    UnavailablePoolComparison:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      properties:
+        status: {const: unavailable}
+        reason: {enum: [PRIMARY_UNAVAILABLE, NO_PEER_POOL, NO_ALIGNED_PEER_CANDLE, PEER_DATA_UNAVAILABLE]}
+    Address:
+      type: string
+      pattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$'
+      description: Case-sensitive Base58 public key. Runtime must require a decoded length of 32 bytes.
+    TradeId:
+      type: string
+      minLength: 1
+      maxLength: 240
+      description: Opaque provider row ID; backend never interpolates this into upstream paths.
+    Signature:
+      type: string
+      pattern: '^[1-9A-HJ-NP-Za-km-z]{64,88}$'
+      description: Base58 transaction signature, runtime decoded length 64 bytes.
+    Decimal:
+      type: string
+      maxLength: 80
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: Finite base-10 decimal in plain notation; domain validates positivity where required.
+    UtcDateTime:
+      type: string
+      format: date-time
+      description: ISO 8601 UTC time ending in Z.
+    WalletRequest:
+      type: object
+      additionalProperties: false
+      required: [walletAddress]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+    AnalysisRequest:
+      type: object
+      additionalProperties: false
+      required: [walletAddress, tradeId]
+      properties:
+        walletAddress: {$ref: '#/components/schemas/Address'}
+        tradeId: {$ref: '#/components/schemas/TradeId'}
+    TokenAmount:
+      type: object
+      additionalProperties: false
+      required: [mint, amount]
+      properties:
+        mint: {$ref: '#/components/schemas/Address'}
+        amount: {$ref: '#/components/schemas/Decimal'}
+    PoolTrade:
+      type: object
+      additionalProperties: false
+      required: [id, signature, occurredAt, poolAddress, dex, tokenIn, tokenOut, reportedVolumeUsd]
+      properties:
+        id: {$ref: '#/components/schemas/TradeId'}
+        signature: {$ref: '#/components/schemas/Signature'}
+        occurredAt: {$ref: '#/components/schemas/UtcDateTime'}
+        poolAddress:
+          oneOf:
+            - $ref: '#/components/schemas/Address'
+            - type: 'null'
+        dex: {type: [string, 'null'], maxLength: 100}
+        tokenIn: {$ref: '#/components/schemas/TokenAmount'}
+        tokenOut: {$ref: '#/components/schemas/TokenAmount'}
+        reportedVolumeUsd:
+          oneOf:
+            - $ref: '#/components/schemas/Decimal'
+            - type: 'null'
+    TokenLabel:
+      type: object
+      additionalProperties: false
+      required: [mint, symbol, name, source]
+      description: Provider-supplied display text for one exact mint. Not verified, never used for matching.
+      properties:
+        mint: {$ref: '#/components/schemas/Address'}
+        symbol: {type: [string, 'null'], maxLength: 24}
+        name: {type: [string, 'null'], maxLength: 64}
+        source: {const: provider}
+    TokenMetadataRequest:
+      type: object
+      additionalProperties: false
+      required: [snapshotRef]
+      properties:
+        snapshotRef: {type: string, minLength: 22, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$'}
+    TokenMetadataResponse:
+      type: object
+      additionalProperties: false
+      required: [labels]
+      properties:
+        labels:
+          type: array
+          maxItems: 30
+          items: {$ref: '#/components/schemas/TokenLabel'}
+    WalletTrades:
+      type: object
+      additionalProperties: false
+      required: [walletAddress, network, trades, coverage]
+      properties:
+        tokenLabels:
+          type: array
+          maxItems: 60
+          description: Cached provider labels for non-curated mints in `trades`. Display only.
+          items: {$ref: '#/components/schemas/TokenLabel'}
+        metadataRef:
+          type: string
+          minLength: 22
+          maxLength: 64
+          pattern: '^[A-Za-z0-9_-]+$'
+          description: Opaque single-use reference for `/token-metadata`, present when uncached labels may be fetched.
+        walletAddress: {$ref: '#/components/schemas/Address'}
+        network: {const: solana}
+        trades:
+          type: array
+          maxItems: 30
+          items: {$ref: '#/components/schemas/PoolTrade'}
+        coverage:
+          type: object
+          additionalProperties: false
+          required: [source, lookbackDays, asOf, capped, warnings]
+          properties:
+            source: {const: coingecko_wallet_trades}
+            lookbackDays: {const: 7}
+            asOf: {$ref: '#/components/schemas/UtcDateTime'}
+            capped: {type: boolean}
+            warnings:
+              type: array
+              uniqueItems: true
+              items: {enum: [ROWS_SKIPPED, SEARCH_PARTIAL]}
+    AvailableAnalysis:
+      type: object
+      additionalProperties: false
+      required: [status, methodology, direction, baseMint, quoteMint, executedPrice, referencePrice, referenceAt, referenceAgeSec, gapBps]
+      properties:
+        status: {const: available}
+        methodology: {const: prior_pool_1m_close_v1}
+        direction: {enum: [buy_base, sell_base]}
+        baseMint: {$ref: '#/components/schemas/Address'}
+        quoteMint: {$ref: '#/components/schemas/Address'}
+        executedPrice: {$ref: '#/components/schemas/Decimal'}
+        referencePrice: {$ref: '#/components/schemas/Decimal'}
+        referenceAt: {$ref: '#/components/schemas/UtcDateTime'}
+        referenceAgeSec: {type: integer, minimum: 0, maximum: 300}
+        gapBps: {$ref: '#/components/schemas/Decimal'}
+    UnavailableAnalysis:
+      type: object
+      additionalProperties: false
+      required: [status, reason]
+      properties:
+        status: {const: unavailable}
+        reason:
+          enum: [NO_POOL, UNSUPPORTED_PAIR, NO_RECENT_PRE_TRADE_CANDLE, MARKET_DATA_UNAVAILABLE]
+    ErrorEnvelope:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code:
+              enum: [NOT_FOUND, METHOD_NOT_ALLOWED, INVALID_REQUEST, TOO_LARGE, TRADE_NOT_FOUND, RATE_LIMITED, UPSTREAM_TIMEOUT, UPSTREAM_THROTTLED, UPSTREAM_SCHEMA, UPSTREAM_UNAVAILABLE, SERVICE_UNAVAILABLE, INTERNAL_ERROR]
+            message: {type: string, maxLength: 240}
+            requestId: {type: string, maxLength: 100}
