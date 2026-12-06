@@ -21,7 +21,7 @@ async function audit(page: Page) {
 test.beforeEach(async ({ page }) => { await page.goto('/'); });
 
 test('initial render, keyboard access, invalid input and empty wallet', async ({ page }) => {
-  await expect(page.getByRole('heading', { name: 'Review your Solana swaps' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review recent Solana pool trades' })).toBeVisible();
   await expect(page.getByText('Prototype data')).toHaveCount(0);
   await audit(page);
   let submissions = 0;

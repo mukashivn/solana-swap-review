@@ -23,10 +23,10 @@ describe('trade-detail evidence and freshness', () => {
     expect(isReusableAnalysis({ trade, analysis: { status: 'unavailable', reason: 'NO_POOL' } })).toBe(true);
     expect(isReusableAnalysis({ trade, analysis: { status: 'unavailable', reason: 'MARKET_DATA_UNAVAILABLE' } })).toBe(false);
   });
-  it('preserves native amounts and no price claim for an unverified pool', () => {
+  it('preserves native amounts and Unknown token labels with no price claim for an unverified pool', () => {
     const html = renderToStaticMarkup(<TradeDetail {...props} detail={{ status: 'success', data: { trade, analysis: { status: 'unavailable', reason: 'NO_POOL' } } }} />);
-    expect(html).toContain('125 input');
-    expect(html).toContain('5 output');
+    expect(html).toContain('125 Unknown token · input');
+    expect(html).toContain('5 Unknown token · output');
     expect(html).toContain('Prior pool close');
     expect(html).toContain('—');
     expect(html).not.toContain('Executed price');
@@ -42,16 +42,19 @@ describe('trade-detail evidence and freshness', () => {
 });
 
 
-it('explains direction and uses reported volume from the analysis response', () => {
+it('leads with direction-aware relative conclusion and keeps bps secondary with reported volume', () => {
   function render(gapBps: string, reportedVolumeUsd: string | null) {
     return renderToStaticMarkup(<TradeDetail {...props} detail={{ status: 'success', data: {
-      trade: { ...trade, reportedVolumeUsd }, analysis: { ...available, gapBps },
+      trade: { ...trade, dex: 'Byreal', reportedVolumeUsd }, analysis: { ...available, gapBps },
     } }} />);
   }
-  expect(render('24.19', '1000')).toContain('0.242% worse than the pool');
-  expect(render('24.19', '1000')).toContain('$2.42');
-  expect(render('-24.19', '1000')).toContain('0.242% better than the pool');
-  expect(render('0.049', '1000')).toContain('in line with the pool');
+  const worseHtml = render('24.19', '1000');
+  expect(worseHtml).toMatch(/Your fill price was 0\.36% above Byreal(?:&#x27;|')s prior close/);
+  expect(worseHtml).toContain('+24.2 bps');
+  expect(worseHtml).toContain('Worse than prior close');
+  expect(worseHtml).toContain('$2.42');
+  expect(render('-24.19', '1000')).toContain('Better than prior close');
+  expect(render('0.049', '1000')).toContain('Near prior close');
   expect(render('0.049', '1000')).not.toContain('$');
   expect(render('24.19', null)).toContain('USD estimate unavailable');
 });

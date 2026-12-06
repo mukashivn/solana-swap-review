@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "contract:generate": "openapi-typescript ../../docs/openapi.yaml -o src/lib/api/schema.d.ts",
-    "contract:check": "openapi-typescript ../../docs/openapi.yaml -o src/lib/api/schema.d.ts --check",
+    "contract:generate": "openapi-typescript ../../docs/openapi.yaml --default-non-nullable=false -o src/lib/api/schema.d.ts",
+    "contract:check": "openapi-typescript ../../docs/openapi.yaml --default-non-nullable=false -o src/lib/api/schema.d.ts --check",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build": "vite build",

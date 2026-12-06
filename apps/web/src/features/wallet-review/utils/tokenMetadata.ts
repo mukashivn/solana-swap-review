@@ -1,21 +1,37 @@
+import curated from '../../../../../../shared/curated-tokens.json';
 import { shortenAddress } from './address';
 
-// Curated Solana mainnet display metadata only; never used for pricing or pair matching.
-const symbols = new Map<string, string>([
-  ['So11111111111111111111111111111111111111112', 'SOL/wSOL'],
-  ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', 'USDC'],
-  ['Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', 'USDT'],
-  ['JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', 'JUP'],
-  ['DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', 'BONK'],
-  ['4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R', 'RAY'],
-  ['orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE', 'ORCA'],
-  ['HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3', 'PYTH'],
-  ['jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL', 'JTO'],
-  ['EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm', 'WIF'],
-  ['mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So', 'mSOL'],
-  ['J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn', 'jitoSOL'],
-  ['bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1', 'bSOL'],
-]);
+// Curated Solana mainnet display metadata only (full-mint exact match, shared with the Worker); never used
+// for pricing or pair matching. Provenance: specs/005-pool-coverage-token-labels/notes/token-provenance.md.
+const symbols = new Map<string, string>(curated.tokens.map((token) => [token.mint, token.symbol]));
+
+/** Provider-supplied display text for one exact mint. Unverified; never used for matching or analysis. */
+export type ProviderLabel = { symbol: string | null; name: string | null };
+export type ProviderLabels = ReadonlyMap<string, ProviderLabel>;
+export const NO_LABELS: ProviderLabels = new Map();
+
+export type TokenDisplay =
+  | { kind: 'curated'; text: string }
+  | { kind: 'provider'; text: string; title: string }
+  | { kind: 'unknown'; text: string };
 
 export const tokenSymbol = (mint: string) => symbols.get(mint);
-export const tokenLabel = (mint: string) => tokenSymbol(mint) ?? shortenAddress(mint);
+export const isCuratedToken = (mint: string) => symbols.has(mint);
+
+/** Curated wins, then a provider label (always paired with the shortened mint), then an unknown marker. */
+export function describeToken(mint: string, labels: ProviderLabels = NO_LABELS): TokenDisplay {
+  const curatedSymbol = symbols.get(mint);
+  if (curatedSymbol) return { kind: 'curated', text: curatedSymbol };
+  const label = labels.get(mint);
+  const shown = label?.symbol ?? label?.name;
+  if (shown) {
+    return {
+      kind: 'provider',
+      text: `${shown} · ${shortenAddress(mint)}`,
+      title: `Provider-supplied name, not verified${label?.symbol && label.name ? `: ${label.name}` : ''}`,
+    };
+  }
+  return { kind: 'unknown', text: `Unknown token · ${shortenAddress(mint)}` };
+}
+
+export const tokenLabel = (mint: string, labels: ProviderLabels = NO_LABELS) => describeToken(mint, labels).text;

@@ -1,5 +1,5 @@
 import { ApiError } from '../../../lib/api/errors';
-import type { PoolComparison } from '../../../lib/api/client';
+import type { PoolComparisonV2 } from '../../../lib/api/client';
 import type { AnalysisResult } from '../types';
 
 type Outcome<T> = { type: 'result'; data: T } | { type: 'error'; error: ApiError };
@@ -18,7 +18,7 @@ export function safeError(error: unknown): ApiError {
 export function isReusableAnalysis({ analysis }: AnalysisResult): boolean {
   return analysis.status === 'available' || analysis.reason !== 'MARKET_DATA_UNAVAILABLE';
 }
-function isReusableComparison({ comparison }: PoolComparison): boolean {
+function isReusableComparison({ comparison }: PoolComparisonV2): boolean {
   return comparison.status === 'available' || comparison.reason !== 'PEER_DATA_UNAVAILABLE';
 }
 
@@ -26,8 +26,8 @@ function isReusableComparison({ comparison }: PoolComparison): boolean {
 // lifetimes, but their transports compete for the same two slots.
 export class AnalysisCoordinator {
   private analysis = new Map<string, Entry<AnalysisResult>>();
-  private comparisons = new Map<string, Entry<PoolComparison>>();
-  private comparisonCache = new Map<string, PoolComparison>();
+  private comparisons = new Map<string, Entry<PoolComparisonV2>>();
+  private comparisonCache = new Map<string, PoolComparisonV2>();
   private observers = new Set<Consumer<AnalysisResult>['settle']>();
   private jobs = new Set<Job>();
   private queue = new Set<Job>();
@@ -37,7 +37,7 @@ export class AnalysisCoordinator {
 
   constructor(private readonly transport: Transport<AnalysisResult>, private readonly cache: Map<string, AnalysisResult>,
     private readonly onResult?: (id: string, data: AnalysisResult) => void,
-    private readonly comparison?: { generation: number; transport: Transport<PoolComparison> }) {}
+    private readonly comparison?: { generation: number; transport: Transport<PoolComparisonV2> }) {}
 
   observe(settle: Consumer<AnalysisResult>['settle']): () => void {
     this.observers.add(settle);
@@ -55,11 +55,11 @@ export class AnalysisCoordinator {
     return `comparison:${this.comparison?.generation}:${id}`;
   }
 
-  getComparison(id: string): PoolComparison | undefined {
+  getComparison(id: string): PoolComparisonV2 | undefined {
     return this.comparisonCache.get(this.comparisonKey(id));
   }
 
-  subscribeComparison(id: string, settle: Consumer<PoolComparison>['settle'], options?: Options): Subscription {
+  subscribeComparison(id: string, settle: Consumer<PoolComparisonV2>['settle'], options?: Options): Subscription {
     const comparison = this.comparison;
     if (!comparison) return { started: false, detach() {} };
     return this.attach(this.comparisons, this.comparisonKey(id), 'detail', settle, options, this.comparisonCache,

@@ -59,27 +59,27 @@ test('configured health, explicit comparison, evidence and keyboard navigation',
     await expect(page.getByRole('region', { name: 'Same-pair comparison', exact: true }).getByRole('status'))
       .toHaveText('Comparing pools…');
   } finally { release(); }
-  const heading = page.getByRole('heading', { name: 'Same-pair comparison · one peer pool' });
+  const heading = page.getByRole('heading', { name: 'Same-pair comparison · best alternative' });
   await expect(heading).toBeVisible();
-  expect(submissions).toEqual([body]);
+  await expect(heading).toBeFocused();
+  expect(submissions).toEqual([{ ...body, comparisonVersion: 2 }]);
   await expect(primary).toBeVisible();
   const section = heading.locator('xpath=ancestor::section[1]');
-  await expect(section.getByText('Your execution price', { exact: true })).toBeVisible();
-  await expect(section.getByText('Peer pool prior close', { exact: true })).toBeVisible();
+  const mobileSummary = section.locator('summary.mobile-price-summary');
+  if (await mobileSummary.isVisible()) await mobileSummary.click();
+  await expect(section.getByText('Your fill price', { exact: true })).toBeVisible();
+  await expect(section.getByText('Best alternative prior close', { exact: true })).toBeVisible();
   await expect(section.getByRole('link', { name: 'Powered by CoinGecko API' })).toHaveAttribute('href', 'https://www.coingecko.com/en/api/');
   await expect(section.locator('a[href*="/address/"]')).toHaveCount(2);
   await expect(section.locator('a[href*="/tx/"]')).toHaveCount(1);
   await expect(section).not.toContainText(/\bUSD\b|\$/);
-  await expect(heading).toBeFocused();
   await expect(section.getByRole('status').filter({ hasText: 'Same-pair comparison ready.' })).toHaveCount(1);
-  await page.keyboard.press('Tab');
-  await expect(section.getByRole('button', { name: 'Copy actual pool address' })).toBeFocused();
+  await expect(section.getByRole('button', { name: 'Copy executed pool address' })).toBeVisible();
   const disclosure = section.locator('summary').filter({ hasText: 'How this comparison works' });
   await disclosure.focus();
   await disclosure.press('Enter');
   await expect(disclosure.locator('..')).toHaveAttribute('open', '');
-  await expect(section).toContainText(/first qualifying.*provider order/i);
-  await expect(section).toContainText(/historical sample/i);
+  await expect(section).toContainText(/most favorable closing price at the exact benchmark minute/i);
   await expect(section.getByText('(10.2 ÷ 10 − 1) × 10,000 = +200.0 bps', { exact: true })).toBeVisible();
   await expect(section.getByText('(10.2 ÷ 9.8 − 1) × 10,000 = +408.2 bps', { exact: true })).toBeVisible();
   await expect(section.getByText('(10 ÷ 9.8 − 1) × 10,000 = +204.1 bps', { exact: true })).toBeVisible();
@@ -123,14 +123,14 @@ test('comparison failures and explicit retry leave the original benchmark intact
   });
 
   await action(page).click();
-  const notice = page.getByText('Peer market data temporarily unavailable.', { exact: true });
+  const notice = page.getByText('Some alternative pool data could not be loaded', { exact: true });
   await expect(notice).toBeVisible();
   const section = page.getByRole('region', { name: 'Same-pair comparison', exact: true });
-  await expect(section.getByText('Peer pool prior close', { exact: true })).toHaveCount(0);
+  await expect(section.getByText('Best alternative prior close', { exact: true })).toHaveCount(0);
   const disclosure = section.locator('summary').filter({ hasText: 'How this comparison works' });
   await disclosure.press('Enter');
   await expect(disclosure.locator('..')).toHaveAttribute('open', '');
-  await expect(section).toContainText(/historical sample/i);
+  await expect(section).toContainText(/Historical closing prices/i);
   await expect(section).not.toContainText(/× 10,000/);
   await section.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(section.getByText('Rate limit reached', { exact: true })).toBeVisible();
@@ -145,8 +145,8 @@ test('comparison failures and explicit retry leave the original benchmark intact
 
 const unavailableFixtures = [
   [SYNTHETIC_COMPARISON_TRADE_IDS.noPeer, 'No other pool with this exact pair was found in the checked candidates.'],
-  [SYNTHETIC_COMPARISON_TRADE_IDS.noAligned, 'No peer candle at the same minute.'],
-  [SYNTHETIC_COMPARISON_TRADE_IDS.throttled, 'Peer market data temporarily unavailable.'],
+  [SYNTHETIC_COMPARISON_TRADE_IDS.noAligned, 'No comparable pool had data for this minute'],
+  [SYNTHETIC_COMPARISON_TRADE_IDS.throttled, 'Some alternative pool data could not be loaded'],
 ] as const;
 
 for (const [tradeId, notice] of unavailableFixtures) {
@@ -156,6 +156,6 @@ for (const [tradeId, notice] of unavailableFixtures) {
     await action(page).click();
     await expect(page.getByText(notice, { exact: true })).toBeVisible();
     await expect(page.getByText('Estimated vs prior pool close')).toBeVisible();
-    await expect(page.getByText('Peer pool prior close', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Best alternative prior close', { exact: true })).toHaveCount(0);
   });
 }

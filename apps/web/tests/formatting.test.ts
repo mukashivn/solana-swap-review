@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { displayComparison, buildFormulaBreakdown, formatBps, formatCandleInterval, formatDecimal, formatGapPercent, formatUtc } from '../src/features/wallet-review/utils/formatting';
+import {
+  buildFormulaBreakdown,
+  displayComparison,
+  formatBps,
+  formatCandleInterval,
+  formatDecimal,
+  formatGapPercent,
+  formatPriceRelativeSummary,
+  formatUtc,
+} from '../src/features/wallet-review/utils/formatting';
 import type { components } from '../src/lib/api/schema';
 
 const trade = {
@@ -59,5 +68,49 @@ describe('actionable comparison', () => {
     expect(displayComparison('24.19', '1').usd).toBe('<$0.01');
     expect(displayComparison('24.19', '1000').usd).toBe('$2.42');
     expect(displayComparison('1' + '0'.repeat(79), '1' + '0'.repeat(79)).usd?.replaceAll(',', '')).toBe('$1' + '0'.repeat(154) + '.00');
+  });
+});
+
+describe('direction-aware relative close summary (T037)', () => {
+  it('computes above/below directly from executedPrice vs referenceClose, ignoring gapBps sign flip on sell legs', () => {
+    // Regression: sell leg where executedPrice > referenceClose has negative gapBps (favorable), MUST still say "above"
+    const sellHigher = formatPriceRelativeSummary({
+      executedPrice: '101.55',
+      referenceClose: '100',
+      dexLabel: 'Byreal',
+    });
+    expect(sellHigher.relation).toBe('above');
+    expect(sellHigher.rowSentence).toBe("1.55% above Byreal's prior close");
+    expect(sellHigher.detailSentence).toBe("Your fill price was 1.55% above Byreal's prior close");
+
+    // Buy leg where executedPrice < referenceClose
+    const buyLower = formatPriceRelativeSummary({
+      executedPrice: '98.97',
+      referenceClose: '100',
+      dexLabel: 'Meteora',
+    });
+    expect(buyLower.relation).toBe('below');
+    expect(buyLower.rowSentence).toBe("1.03% below Meteora's prior close");
+    expect(buyLower.detailSentence).toBe("Your fill price was 1.03% below Meteora's prior close");
+  });
+
+  it('handles equal prices and normalizes -0 without residual worse wording', () => {
+    const equal = formatPriceRelativeSummary({
+      executedPrice: '100.0',
+      referenceClose: '100',
+      dexLabel: 'Orca',
+    });
+    expect(equal.relation).toBe('equal');
+    expect(equal.rowSentence).toBe("Matched Orca's prior close");
+    expect(equal.detailSentence).toBe("Your fill price matched Orca's prior close");
+    expect(equal.rowSentence).not.toMatch(/worse|better|-0/);
+
+    const tinyDiff = formatPriceRelativeSummary({
+      executedPrice: '99.99999',
+      referenceClose: '100',
+      dexLabel: null,
+    });
+    expect(tinyDiff.rowSentence).not.toContain('-0');
+    expect(tinyDiff.rowSentence).toContain("this pool's prior close");
   });
 });

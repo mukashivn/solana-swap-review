@@ -1,9 +1,10 @@
 import type { components } from '../../../apps/web/src/lib/api/schema';
-import { analysisRequestSchema } from './domain/normalize';
+import { analysisRequestSchema, poolComparisonRequestSchema } from './domain/normalize';
+import { pairComparisonRequestSchema } from './domain/pairComparison';
 import { health } from './routes/health';
 
 type Code = components['schemas']['ErrorEnvelope']['error']['code'];
-type Route = 'health' | 'wallet-trades' | 'trade-analysis' | 'pool-comparison' | 'unknown';
+type Route = 'health' | 'wallet-trades' | 'trade-analysis' | 'pool-comparison' | 'pair-pool-comparison' | 'token-metadata' | 'unknown';
 export type RequestScope = {
   signal: AbortSignal;
   upstreamCalls: number;
@@ -12,6 +13,7 @@ export type RequestScope = {
   deadlineFallback?: () => unknown;
   /** Overall route budget, set along with remainingMs on scopes created by the app. */
   deadlineMs?: number;
+  startedAtMs?: number;
   remainingMs?: () => number;
 };
 export type Handler = (data: unknown, scope: RequestScope) => Promise<unknown>;
@@ -22,15 +24,20 @@ type Dependencies = {
   clock: () => number;
   liveEnabled: boolean;
   poolComparisonEnabled?: boolean;
+  pairPoolComparisonEnabled?: boolean;
+  runtimePoolDirectionEnabled?: boolean;
   limiter: Limiter;
   walletTrades?: Handler;
   tradeAnalysis?: Handler;
   poolComparison?: Handler;
+  pairPoolComparison?: Handler;
+  tokenMetadata?: Handler;
   assets?: { fetch(request: Request): Promise<Response> };
   log?: (entry: Log) => void;
 };
 
 export const POOL_COMPARISON_PATH = '/api/v1/pool-comparison';
+export const PAIR_POOL_COMPARISON_PATH = '/api/v1/pair-pool-comparison';
 
 const headers = {
   'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8',
@@ -86,6 +93,8 @@ function identify(path: string): Route {
   if (path === '/api/v1/wallet-trades') return 'wallet-trades';
   if (path === '/api/v1/trade-analysis') return 'trade-analysis';
   if (path === POOL_COMPARISON_PATH) return 'pool-comparison';
+  if (path === PAIR_POOL_COMPARISON_PATH) return 'pair-pool-comparison';
+  if (path === '/api/v1/token-metadata') return 'token-metadata';
   return 'unknown';
 }
 
@@ -99,9 +108,11 @@ export function createApp(deps: Dependencies) {
       const started = deps.clock();
       const deadline = new AbortController();
       const comparison = route === 'pool-comparison';
-      const deadlineMs = comparison ? 10_000 : 8_000;
+      const pairComparison = route === 'pair-pool-comparison';
+      const tenSecRoute = comparison || pairComparison;
+      const deadlineMs = tenSecRoute ? 10_000 : 8_000;
       const remainingMs = () => Math.max(0, deadlineMs - Math.max(0, deps.clock() - started));
-      const scope: RequestScope = { signal: deadline.signal, upstreamCalls: 0, cacheHit: false, deadlineMs, remainingMs };
+      const scope: RequestScope = { signal: deadline.signal, upstreamCalls: 0, cacheHit: false, deadlineMs, startedAtMs: started, remainingMs };
       let status = 500;
       const error = (e: ApiError, extra?: Record<string, string>) => {
         const [s, message] = errors[e.code];
@@ -112,25 +123,32 @@ export function createApp(deps: Dependencies) {
       };
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        if (route === 'unknown' || (comparison && deps.poolComparisonEnabled !== true)) return error(new ApiError('NOT_FOUND'));
+        if (route === 'unknown' || (comparison && deps.poolComparisonEnabled !== true) || (pairComparison && deps.pairPoolComparisonEnabled !== true)) {
+          return error(new ApiError('NOT_FOUND'));
+        }
         const allow = route === 'health' ? 'GET' : 'POST';
         if (request.method !== allow) return error(new ApiError('METHOD_NOT_ALLOWED'), { Allow: allow });
-        if (route === 'health') { status = 200; return json(health(deps.poolComparisonEnabled)); }
+        if (route === 'health') { status = 200; return json(health(deps.poolComparisonEnabled, deps.pairPoolComparisonEnabled, deps.runtimePoolDirectionEnabled)); }
         const expired = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             const timeout = new ApiError('UPSTREAM_TIMEOUT');
             deadline.abort(timeout);
             reject(timeout);
-          }, comparison ? remainingMs() : deadlineMs);
+          }, tenSecRoute ? remainingMs() : deadlineMs);
         });
         const payload = await Promise.race([expired, (async () => {
           const data = await parseJson(request, scope.signal);
-          if (comparison && !analysisRequestSchema.safeParse(data).success) throw new ApiError('INVALID_REQUEST');
+          if (comparison && !poolComparisonRequestSchema.safeParse(data).success) throw new ApiError('INVALID_REQUEST');
+          if (pairComparison && !pairComparisonRequestSchema.safeParse(data).success) throw new ApiError('INVALID_REQUEST');
           const quota = await deps.limiter.limit({ key: request.headers.get('CF-Connecting-IP') || 'local' });
           scope.signal.throwIfAborted();
           if (!quota.success) throw new ApiError('RATE_LIMITED', 60);
           if (!deps.liveEnabled) throw new ApiError('SERVICE_UNAVAILABLE');
-          const handler = comparison ? deps.poolComparison : route === 'wallet-trades' ? deps.walletTrades : deps.tradeAnalysis;
+          const handler = comparison
+            ? deps.poolComparison
+            : pairComparison
+              ? deps.pairPoolComparison
+              : route === 'wallet-trades' ? deps.walletTrades : route === 'token-metadata' ? deps.tokenMetadata : deps.tradeAnalysis;
           if (!handler) throw new ApiError('NOT_FOUND');
           return handler(data, scope);
         })()]);

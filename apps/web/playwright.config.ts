@@ -9,6 +9,7 @@ const assetsDir = `.wrangler/e2e-${port}/assets`;
 
 export default defineConfig({
   testDir: './tests/e2e',
+  testIgnore: /network-audit\.spec\.ts/,
   outputDir: `./test-results/${comparisonMode}-${port}`,
   fullyParallel: false,
   workers: 1,

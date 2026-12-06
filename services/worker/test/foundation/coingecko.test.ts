@@ -69,7 +69,31 @@ describe('CoinGecko Pro adapter', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it.each(['base', 'quote', '', '111111111111111111111111111111111', `${baseMint}&limit=99`])('rejects invalid explicit OHLCV mint %s before fetching', async (mint) => {
+  it('accepts literal base token and allowlisted OHLCV limits (12, 17, 62)', async () => {
+    for (const limit of [12, 17, 62] as const) {
+      const fetcher = mockFetch(() => Response.json({ data: {} }));
+      await expect(
+        createCoinGeckoProvider(key, fetcher).poolOhlcv(pool, 1_699_999_999, new AbortController().signal, 'base', limit),
+      ).resolves.toEqual({ data: {} });
+      const [url, init] = fetcher.mock.calls[0]!;
+      expectRequest(
+        new URL(String(url)),
+        `${baseUrl}/pools/${pool}/ohlcv/minute?aggregate=1&limit=${limit}&currency=token&token=base&include_empty_intervals=false&before_timestamp=1699999999`,
+        init,
+      );
+    }
+  });
+
+  it.each([0, 10, 15, 60, 100, -1, 12.5])('rejects non-allowlisted OHLCV limit %s before fetching', async (limit) => {
+    const fetcher = mockFetch(() => Response.json({ data: [] }));
+    const provider = createCoinGeckoProvider(key, fetcher);
+    await expect(
+      provider.poolOhlcv(pool, 1_699_999_999, new AbortController().signal, baseMint, limit as 12),
+    ).rejects.toBeInstanceOf(UpstreamSchemaError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(['quote', '', '111111111111111111111111111111111', `${baseMint}&limit=99`])('rejects invalid explicit OHLCV mint %s before fetching', async (mint) => {
     const fetcher = mockFetch(() => Response.json({ data: [] }));
     const provider = createCoinGeckoProvider(key, fetcher);
     await expect(provider.poolOhlcv(pool, 1_699_999_999, new AbortController().signal, mint)).rejects.toBeInstanceOf(UpstreamSchemaError);
@@ -193,6 +217,37 @@ describe('CoinGecko Pro adapter', () => {
     abort.abort();
     await expect(pending).rejects.toBeInstanceOf(UpstreamTimeoutError);
     await expect(provider.walletTrades(wallet, undefined, abort.signal)).rejects.toBeInstanceOf(UpstreamTimeoutError);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('looks up token labels on the exact Solana multi route with comma-joined mints', async () => {
+    const other = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+    const fetcher = mockFetch(() => Response.json({ data: [] }));
+    const provider = createCoinGeckoProvider(key, fetcher);
+    await expect(provider.tokenMetadata([baseMint, other], new AbortController().signal)).resolves.toEqual({ data: [] });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0]!;
+    const parsed = new URL(String(url));
+    expect(parsed.origin + parsed.pathname).toBe(`${baseUrl}/tokens/multi/${baseMint},${other}`);
+    expect(parsed.search).toBe('');
+    expect(init?.method).toBe('GET');
+    expect(init?.redirect).toBe('manual');
+  });
+
+  it.each([
+    ['empty list', [] as string[]],
+    ['invalid mint', ['not-base58!']],
+    ['duplicate mint', [baseMint, baseMint]],
+    ['more than 30 mints', Array.from({ length: 31 }, (_, i) => `${i}`.padStart(2, '1').padEnd(44, 'A'))],
+  ])('rejects %s before fetching', async (_name, mints) => {
+    const fetcher = mockFetch(() => Response.json({ data: [] }));
+    await expect(createCoinGeckoProvider(key, fetcher).tokenMetadata(mints, new AbortController().signal)).rejects.toBeInstanceOf(UpstreamSchemaError);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('maps a token metadata redirect to unavailable without following it', async () => {
+    const fetcher = mockFetch(() => new Response(null, { status: 302, headers: { location: 'https://example.invalid' } }));
+    await expect(createCoinGeckoProvider(key, fetcher).tokenMetadata([baseMint], new AbortController().signal)).rejects.toBeInstanceOf(UpstreamUnavailableError);
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

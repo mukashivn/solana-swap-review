@@ -1,7 +1,14 @@
 import { Icon } from '../../../components/Icons';
 import type { AvailableAnalysis, PoolTrade } from '../types';
-import { buildFormulaBreakdown, displayComparison, formatDecimal, formatUtc } from '../utils/formatting';
+import {
+  buildFormulaBreakdown,
+  displayComparison,
+  formatDecimal,
+  formatPriceRelativeSummary,
+  formatUtc,
+} from '../utils/formatting';
 import { tokenLabel } from '../utils/tokenMetadata';
+import { useTokenLabels } from './TokenName';
 
 function PriceMetrics({ executed, reference, units }: { executed: string; reference: string; units: string }) {
   return (
@@ -13,23 +20,30 @@ function PriceMetrics({ executed, reference, units }: { executed: string; refere
 }
 
 export function PriceComparisonCard({ trade, analysis }: { trade: PoolTrade; analysis: AvailableAnalysis }) {
-  const { tone, bps, percent, absolutePercent, usd, missingVolume } = displayComparison(analysis.gapBps, trade.reportedVolumeUsd);
+  const { tone, bps, usd, missingVolume } = displayComparison(analysis.gapBps, trade.reportedVolumeUsd);
+  const relative = formatPriceRelativeSummary({
+    executedPrice: analysis.executedPrice,
+    referenceClose: analysis.referencePrice,
+    dexLabel: trade.dex,
+  });
   const label = tone === 'worse' ? 'Worse than prior close' : tone === 'better' ? 'Better than prior close' : 'Near prior close';
   const icon = tone === 'worse' ? 'trend-up' : tone === 'better' ? 'trend-down' : 'minus';
   const breakdown = buildFormulaBreakdown(trade, analysis);
-  const base = tokenLabel(analysis.baseMint);
-  const quote = tokenLabel(analysis.quoteMint);
+  const labels = useTokenLabels();
+  const base = tokenLabel(analysis.baseMint, labels);
+  const quote = tokenLabel(analysis.quoteMint, labels);
   const units = `${quote} per ${base}`;
 
   return (
     <section className="comparison-card" aria-labelledby="comparison-title">
       <div className="comparison-hero">
         <h2 id="comparison-title">Estimated vs prior pool close</h2>
-        <p className={`gap-value mono tone-${tone}`}>{bps} <span>{percent}</span></p>
-        <p className={`comparison-label tone-${tone}`}><Icon name={icon} /> {label}</p>
+        <p className={`comparison-headline tone-${tone}`}>{relative.detailSentence}</p>
+        <p className={`comparison-label tone-${tone}`}>
+          <Icon name={icon} /> {label} <span className="muted mono text-sm">({bps})</span>
+        </p>
       </div>
       <div className="comparison-summary">
-        <p>{tone === 'neutral' ? 'This trade was in line with the pool’s prior close.' : `This trade executed ${absolutePercent} ${tone} than the pool’s prior close.`}</p>
         {usd && <p className="muted">Approximate USD difference: <strong className="mono">{usd}</strong>, based on reported trade volume and the prior pool close. Not a realized gain or loss.</p>}
         {!usd && missingVolume && <p className="muted">USD estimate unavailable: no positive reported volume for this trade.</p>}
       </div>

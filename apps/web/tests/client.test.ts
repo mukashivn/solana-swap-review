@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { analyzePoolTrade, comparePools, getHealth, listWalletTrades } from '../src/lib/api/client';
+import { analyzePoolTrade, comparePairPools, comparePools, getHealth, listWalletTrades } from '../src/lib/api/client';
 import { ApiError, parseRetryAfter } from '../src/lib/api/errors';
 import type { operations } from '../src/lib/api/schema';
 import { row } from './review-fixtures';
@@ -13,13 +13,42 @@ const comparisonTrade = {
   tokenIn: { mint: quoteMint, amount: '1' }, tokenOut: { mint: baseMint, amount: '1' },
 };
 const availableComparison = {
-  status: 'available', methodology: 'same_pair_prior_close_v1', direction: 'buy_base',
+  status: 'available', methodology: 'same_pair_prior_close_v2', direction: 'buy_base',
   baseMint, quoteMint, referenceAt: '2026-01-01T00:00:00.000Z', executedPrice: '1.01',
   actualPool: { poolAddress: request.walletAddress, dex: null, close: '1' },
   peerPool: { poolAddress: baseMint, dex: 'DEX', close: '1.02' },
   gapVsActualBps: '100', gapVsPeerBps: '-98.0392156862745', poolCloseDiffBps: '-196.078431372549',
+  candidatesConsidered: 2, candidatesQualified: 2, alternativesFailed: 0,
+  alternativeOutcome: 'best', alternativesTiedAtBest: 1, actualVsAlternative: 'more_favorable',
 } as const;
 const availableResponse = { trade: comparisonTrade, comparison: availableComparison };
+const pairRequest = { sellMint: baseMint, buyMint: quoteMint, windowMinutes: 15 as const };
+const pairAvailableResponse = {
+  status: 'available' as const,
+  methodology: 'pair_minute_lead_v1' as const,
+  sellMint: baseMint,
+  buyMint: quoteMint,
+  priceUnit: 'buy_per_sell' as const,
+  windowStart: '2026-01-01T00:00:00.000Z',
+  windowEnd: '2026-01-01T00:15:00.000Z',
+  requestedMinutes: 15 as const,
+  commonMinutes: 10,
+  tieMinutes: 1,
+  minimumCommonMinutes: 8 as const,
+  poolsChecked: 2,
+  poolsCompared: 2,
+  poolsFailed: 0,
+  ranked: true,
+  insufficientReason: null,
+  notCompared: [],
+  discovery: { sides: [{ side: 'sell', status: 'success', rowsSearched: 3 }], uniqueMatches: 2 },
+  latestSharedMinute: null,
+  singlePoolClose: null,
+  pools: [
+    { poolAddress: request.walletAddress, dex: 'Orca', selectionOrder: 1, status: 'compared' as const, failureReason: null, minutesWithData: 12, minutesLed: 6, rank: 1 },
+    { poolAddress: baseMint, dex: 'Raydium', selectionOrder: 2, status: 'compared' as const, failureReason: null, minutesWithData: 10, minutesLed: 3, rank: 2 },
+  ],
+};
 const upstreamTimeout = {
   error: { code: 'UPSTREAM_TIMEOUT', message: 'Trade lookup timed out.', requestId: 'req-504' },
 };
@@ -54,12 +83,9 @@ describe('browser API client', () => {
     }));
   });
 
-  it('sends only wallet and trade IDs in a relative same-origin comparison POST', async () => {
-    expectTypeOf(comparePools).parameter(0).toEqualTypeOf<
+  it('sends wallet, trade ID and comparisonVersion: 2 in a relative same-origin comparison POST', async () => {
+    expectTypeOf(comparePools).parameter(0).toMatchTypeOf<
       operations['comparePools']['requestBody']['content']['application/json']
-    >();
-    expectTypeOf(comparePools).returns.resolves.toEqualTypeOf<
-      operations['comparePools']['responses'][200]['content']['application/json']
     >();
     const result = {
       trade: comparisonTrade,
@@ -73,8 +99,51 @@ describe('browser API client', () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/pool-comparison', expect.objectContaining({
       method: 'POST', mode: 'same-origin', redirect: 'error',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(comparisonRequest),
+      body: JSON.stringify({ ...comparisonRequest, comparisonVersion: 2 }),
     }));
+  });
+
+  it('sends pair-pool-comparison POST to relative same-origin endpoint and validates DTO', async () => {
+    expectTypeOf(comparePairPools).parameter(0).toEqualTypeOf<
+      operations['comparePairPools']['requestBody']['content']['application/json']
+    >();
+    expectTypeOf(comparePairPools).returns.resolves.toEqualTypeOf<
+      operations['comparePairPools']['responses'][200]['content']['application/json']
+    >();
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(pairAvailableResponse));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(comparePairPools(pairRequest)).resolves.toEqual(pairAvailableResponse);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/v1/pair-pool-comparison', expect.objectContaining({
+      method: 'POST', mode: 'same-origin', redirect: 'error',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify(pairRequest),
+    }));
+
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ ...pairAvailableResponse, sellMint: quoteMint })));
+    await expect(comparePairPools(pairRequest)).rejects.toMatchObject({ code: 'INVALID_RESPONSE', status: 200 });
+  });
+
+  it.each([
+    'NO_RECENT_SWAPS', 'NEAR_PARITY', 'SWAPS_DISAGREE', 'SWAP_PAIR_MISMATCH',
+    'RUNTIME_SELECTION_CAP', 'CHECK_SKIPPED', 'CHECK_UNAVAILABLE',
+  ])('accepts runtime reason %s and preserves direction sources', async (reason) => {
+    const reply = {
+      ...pairAvailableResponse,
+      pools: pairAvailableResponse.pools.map((pool, index) => ({ ...pool, directionSource: index ? 'recent_swaps' : 'recorded' })),
+      notCompared: [{ poolAddress: quoteMint, dex: 'Unranked', reason }],
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json(reply)));
+    await expect(comparePairPools(pairRequest)).resolves.toEqual(reply);
+  });
+
+  it('rejects unknown direction sources', async () => {
+    const reply = {
+      ...pairAvailableResponse,
+      pools: pairAvailableResponse.pools.map((pool) => ({ ...pool, directionSource: 'unknown' })),
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json(reply)));
+    await expect(comparePairPools(pairRequest)).rejects.toMatchObject({ code: 'INVALID_RESPONSE' });
   });
 
   it('preserves a valid available comparison reply', async () => {

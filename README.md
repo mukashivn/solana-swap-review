@@ -1,55 +1,146 @@
 # Solana Swap Review
 
-Read-only post-trade review for public Solana mainnet wallet addresses. Review up to 30 recent provider-indexed pool trades in the trailing seven days, then inspect one row at a time against the prior close of its pool. No wallet connection, signing, private keys, PnL, or trading recommendations.
+Read-only review of long-tail Solana swaps. Paste any public wallet address, see its recent pool trades, and check each trade against historical pool prices. A second tool, **Compare Pools**, shows which pool of a token pair had the better price over the last 15 or 60 minutes.
+
+No wallet connection, no signing, no private keys, no PnL, no trading advice. Every number is a historical, provider-indexed observation, never an executable quote.
 
 **Live demo:** https://solana-swap-review.bee-dev.workers.dev
 
-## Local setup
+## What a judge can try
 
-Use Node.js **22.22.2** LTS and npm **10.9.7**. Run from repository root:
+| Flow | What you do | What you see |
+|---|---|---|
+| **Review Wallet** | Paste a public Solana address (32-byte Base58). | Up to 30 recent pool trades from the trailing seven days, grouped by transaction, with token names, USD volume reported by the provider and a link to Solana Explorer. |
+| **Trade Detail** | Select one trade. | Executed price vs the prior one-minute close of the same pool, as a gap in basis points. Positive means worse than the reference, negative means better. If no reference exists, the UI says why. |
+| **Same-pair comparison** | Open Trade Detail for an eligible trade. | The executed pool compared with up to three alternative pools for the same pair at the same minute. Ties and failed alternatives are reported. |
+| **Compare Pools** | Choose a sell token, a buy token and a 15 or 60 minute window (or jump in from a reviewed trade). | Up to three pools for that exact pair, ranked by how often each led and by the price gap at the latest shared minute. Pools that cannot be trusted are listed with a plain reason, never silently dropped. |
+
+Honesty rules the UI follows:
+
+- A failed lookup is never shown as an empty wallet or "no pools".
+- Caps are explicit: 30 trades shown, 3 pools compared, partial results labelled.
+- A pool is ranked only when its price direction is verified. Unverified pools are disclosed with a reason such as "Swaps disagree with price history" or "Price too close to 1:1".
+- Each ranked pool shows where its direction came from: **recorded evidence** (a hand-verified pair registry) or **Direction checked from recent swaps** (runtime check, below).
+
+## How it uses CoinGecko (onchain Pro API)
+
+The browser never talks to CoinGecko. A Cloudflare Worker holds the API key as a secret and exposes a small same-origin API (`/api/v1/*`, contract in [`docs/openapi.yaml`](docs/openapi.yaml)). Base URL: `https://pro-api.coingecko.com/api/v3/onchain/networks/solana`, header `x-cg-pro-api-key`.
+
+| Endpoint | Used for | Bounds |
+|---|---|---|
+| `GET /wallets/{address}/trades` | Review Wallet list and trade lookup. | Up to 2 pages of 50 rows, `include_anomalous=false`, at most 30 trades shown. Cached per isolate for 30 s. |
+| `GET /pools/{pool}/ohlcv/minute` | Prior-close benchmark, same-pair comparison, Compare Pools history. | `currency=token`, `token=base`, 1-minute candles, closed minutes only. |
+| `GET /tokens/{mint}/pools` | Pool discovery for a pair (one page per token side). | 2 calls per Compare Pools request. |
+| `GET /tokens/multi/{mints}` | Display-only token names. Labels never affect matching or analysis. | One batch of at most 30 mints. |
+| `GET /pools/{pool}/trades` | Runtime direction check (feature 006). | `per_page=20`, at most 3 per comparison. |
+
+Safeguards on every upstream call:
+
+- 3 second timeout, no retries, redirects never followed (any `3xx` is treated as unavailable).
+- Hard ceilings per request: wallet review reads at most 2 pages; same-pair comparison at most 7 calls; Compare Pools at most 8 calls (2 discovery + 3 OHLCV + 3 trades), concurrency 2, 10 second overall deadline.
+- Per-client rate limit of 20 requests per 60 seconds, responses are `no-store`.
+- Any provider `429` is passed on as a temporary error with `Retry-After`.
+- The Worker never trusts prices, pool addresses or timestamps sent by the browser. It re-resolves the trade from the wallet list.
+
+### Runtime pool direction check (feature 006)
+
+The hard part of ranking long-tail pools is knowing which way a pool quotes its price. A reciprocal price would rank a pool upside down. A hand-verified registry covers only SOL/USDC, so for other pairs the Worker checks direction itself:
+
+1. Read the pool's last 20 swaps and its closed one-minute candles.
+2. For each swap that falls in a closed minute, compute quote-per-base from exact token amounts.
+3. Accept the pool only if every matched swap lies inside that minute's low-high range (widened 0.5%) in the stated direction and none fits the reciprocal. The reciprocal is never auto-inverted.
+4. Pairs priced near 1:1 (between 0.5 and 2) cannot be told apart from their reciprocal, so no trades are spent and the pool is disclosed.
+
+Quota protection: verdicts are cached per pool (24 h verified, 10 min unverified, 500 entries max, verdict only, never swap data); at most 30 trade reads per rolling minute per Worker isolate; a `429` anywhere in a comparison stops new trade reads for at least 60 seconds. Wallet addresses and transaction signatures in trade data are discarded when parsed and never cached or logged.
+
+The check is controlled by `RUNTIME_DIRECTION_ENABLED` (default `"false"` in deployed config). With it off, behaviour equals the registry-only Compare Pools.
+
+## How it uses Solana
+
+- **Input:** a public, 32-byte Base58 account address. Nothing else: no keys, no wallet adapter.
+- **Identity by mint:** tokens are matched by mint address, never by symbol. Pool metadata must report the same base and quote mints as the trade, or the benchmark is refused.
+- **Evidence:** each row keeps its transaction signature, pool address and original mints. Signatures link to [Solana Explorer](https://explorer.solana.com/). One transaction may hold several pool-trade rows, each inspectable separately.
+- **Data source:** indexed pool trades from CoinGecko onchain data. The app does not call a Solana RPC node and does not read transactions itself. Coverage is "what the provider indexed", not a complete history.
+- **Wrapped SOL:** SOL appears as the wrapped SOL mint `So111...112`.
+
+### Benchmark method
+
+For base mint `B` and quote mint `Q`, executed price `E` is native quote amount divided by native base amount. Reference price `R` is the latest positive-volume, positive-close one-minute candle of the same pool that closed at or before the trade and at most 300 seconds earlier. For a base buy the gap is `(E / R - 1) x 10,000` bps, for a base sell `(1 - E / R) x 10,000` bps. This is a historical proxy: it does not isolate fees, price impact or order size. All arithmetic uses exact decimals.
+
+Candle orientation was verified against live pool trades (see [`docs/g0-verification.md`](docs/g0-verification.md)).
+
+## Architecture
+
+```
+Browser (React + Vite + Tailwind)  --same origin-->  Cloudflare Worker (TypeScript)  -->  CoinGecko onchain API
+   apps/web                                             services/worker                    (key stays server-side)
+```
+
+- `apps/web`: React single-page app, two tabs (Review Wallet, Compare Pools), URL-addressable state, types generated from the OpenAPI contract.
+- `services/worker`: API routes, provider adapter, pure domain modules (decimal math, pair comparison, direction verifier), in-memory caches. No database, nothing persisted.
+- `docs/openapi.yaml`: single API contract. `npm run contract:check` fails on drift.
+- `shared/`: verified pair registry and curated token labels.
+- Tests use synthetic fixtures only. A network-audit E2E suite blocks real outbound traffic and checks that the API key never reaches browser requests, assets or responses.
+
+## Run locally
+
+Node.js **22.22.2** and npm **10.9.7**. From the repository root:
 
 ```bash
 npm ci
+cp services/worker/.dev.vars.example services/worker/.dev.vars   # add your CoinGecko key
+cp apps/web/.env.example apps/web/.env.local                    # optional example wallet
+npm run build
+npm run dev:worker   # Worker on http://127.0.0.1:8787
+npm run dev:web      # Vite on http://localhost:5173, proxies /api to the Worker
+```
+
+`npm run preview:worker` serves the built app and API on one origin instead. Without a key, or with `LIVE_ANALYSIS_ENABLED=false`, the Worker makes no CoinGecko calls.
+
+Local files `.dev.vars` and `.env.local` are git-ignored. Never put credentials in `VITE_*` variables, they are public in the built assets.
+
+### Configuration
+
+| Variable | Where | Meaning |
+|---|---|---|
+| `COINGECKO_API_KEY` | `.dev.vars` / Worker secret | CoinGecko Pro key. Never in the browser. |
+| `LIVE_ANALYSIS_ENABLED` | `.dev.vars` / `wrangler.jsonc` | `true` allows live CoinGecko calls. |
+| `POOL_COMPARISON_ENABLED` | same | Enables same-pair comparison in Trade Detail. |
+| `PAIR_POOL_COMPARISON_ENABLED` | same | Enables the Compare Pools route and tab. |
+| `RUNTIME_DIRECTION_ENABLED` | same | Enables runtime direction checks. Default `false` when deployed. |
+| `COINGECKO_ORIENTATION_VERIFIED` | `wrangler.jsonc` | `true` after candle orientation was verified. `false` disables benchmarks. |
+| `VITE_EXAMPLE_WALLET_ADDRESS` | `apps/web/.env.local` | Optional public example wallet. |
+
+Values in `.dev.vars` override `wrangler.jsonc` during `wrangler dev`.
+
+### Tests
+
+```bash
 npm run contract:check
 npm run typecheck
 npm test
-npm run build
 npx playwright install chromium
-PLAYWRIGHT_POOL_COMPARISON_MODE=on npm run test:e2e
-PLAYWRIGHT_POOL_COMPARISON_MODE=off npm run test:e2e
+npm run test:e2e          # mocked UI suite, then the network audit
+npm run scan:secrets      # no keys, .dev.vars or .env committed
 ```
 
-`npm run scan:secrets` checks tracked and unignored files for CoinGecko keys or committed `.dev.vars`/`.env` files (CI runs it too). If `docs/openapi.yaml` changes, run `npm run contract:generate` and include the generated types. Tests use synthetic fixtures only; no API key needed. `npm run preview:worker` serves the compiled SPA and API on one origin. For two-port development, run `npm run dev:worker` and `npm run dev:web` in separate terminals after the first build. Vite proxies `/api` to the Worker.
+If `docs/openapi.yaml` changes, run `npm run contract:generate` and commit the generated types.
 
-For optional live local review, copy `services/worker/.dev.vars.example` to `services/worker/.dev.vars` and add your CoinGecko Analyst key there. Copy `apps/web/.env.example` to `apps/web/.env.local` to configure an optional verified public example wallet. Local files are ignored. Never put credentials in `VITE_*`; those values are public in built assets. Both example files are templates, not deployment inputs.
+## Limits to know
 
-Before release, configure `VITE_EXAMPLE_WALLET_ADDRESS` only with a vetted public address. Verify in live preview that the displayed trades span more than ten minutes and at least one trade has an available prior-close comparison. If the address fails either check, replace it or leave the example unset.
+- Provider-indexed data only. Not complete transaction history.
+- Benchmarks are historical one-minute closes. They are not quotes and say nothing about what a swap could have received.
+- Very active wallets can push a listed trade out of the 30-row window. Inspecting it then shows "Trade no longer available" with a refresh action.
+- The 30-reads-per-minute ceiling is per Worker isolate, not per API key. Demo-scale deployment assumed.
+- Runtime direction checks need a swap inside the window. A 15-minute window verifies fewer quiet pools than a 60-minute window.
+- Ranking needs at least two usable pools and 8 (15 min) or 30 (60 min) shared minutes. One verified pool alone is not ranked.
 
-## Same-pair pool comparison (Phase 3)
+## Deploy (owner)
 
-`POOL_COMPARISON_ENABLED` defaults to `"false"` in the Worker. When off, health omits the feature and comparison requests return 404 without calling CoinGecko. For authorized local or preview verification only, explicitly set `POOL_COMPARISON_ENABLED="true"` in the Worker environment. Live access still requires separate server-side configuration. Playwright tests both flag settings with synthetic data only.
+1. Verify live data: `npm run verify:g0 -- --wallet <active-public-address> --inactive <inactive-public-address>`.
+2. Set the secret from `services/worker`: `npx wrangler secret put COINGECKO_API_KEY --env production`.
+3. From the repository root run `npm run deploy` (contract check, typecheck, secret scan, build, bundle isolation check, deploy). Add `-- --sync-secret` to re-upload the key from `.dev.vars`.
+4. Keep `RUNTIME_DIRECTION_ENABLED="false"` in deployed config until preview checks pass. To turn it on, set `"true"` and redeploy. To roll back, set `"false"` and redeploy, no code change needed.
+5. Cross-check three real rows in Explorer, one available and one unavailable benchmark, keyboard and mobile access, and attribution.
 
-The action compares one trade with the actual pool's prior close and one same-pair peer close for the same minute. It checks up to two eligible peers in current provider order. Results are historical evidence in bps, not executable prices or venue advice.
-
-Do not enable this publicly or merge into the submission branch until Phase 1 Gate G2, Phase 3 live go/no-go, and Gate G2+ pass.
-
-## CoinGecko integration
-
-The Worker uses CoinGecko Pro wallet trades and pool OHLCV. A wallet lookup reads at most two 50-row pages and displays at most 30 results. It is not complete transaction history. Caps, skipped rows, and partial search are explicit. A failed lookup is not an empty wallet. [Powered by CoinGecko API](https://www.coingecko.com/en/api/).
-
-Upstream requests never follow redirects. The plan specified `redirect: "error"`, but the Workers runtime (workerd) rejects that value, so the client sends `redirect: "manual"` and treats every `3xx` or opaque-redirect response as `UPSTREAM_UNAVAILABLE` (covered by Worker tests).
-
-The trade list shows when it was retrieved ("Updated … ago") next to a **Refresh trades** button. Each Worker isolate caches a normalized wallet list for 30 seconds to protect provider quota, so refreshing within that window can return the same list and the same retrieval time. Very active wallets can push a listed trade out of the 30-row window quickly; inspecting it then shows "Trade no longer available" with a refresh action, because the Worker never trusts trade data sent by the browser.
-
-The system benchmarks one provider-indexed pool-trade row, not the net fill of its entire transaction. For base mint `B` and quote mint `Q` (verified by address), executed price `E` is the ratio of native quote amount to native base amount. Reference price `R` is the latest positive-volume, positive-close one-minute candle from the same pool that closed at or before the trade and was at most 300 seconds old. For a base buy, gap is `(E / R − 1) × 10,000` bps; for a base sell, gap is `(1 − E / R) × 10,000` bps. Positive means worse than reference; negative means better. The benchmark is a historical proxy, not an executable quote, and does not isolate fees or other effects. When reference data is unavailable, the UI preserves trade evidence and shows why it cannot calculate a gap.
-
-## Solana integration
-
-Input is a public 32-byte Base58 address. Transactions link to [Solana Explorer](https://explorer.solana.com/); detail preserves transaction signature, pool identifier when present, and original token mints. A transaction may include multiple distinct indexed pool-trade rows, each inspectable separately.
-
-## Owner release checklist
-
-1. Verify live source feasibility with `npm run verify:g0 -- --wallet <active-public-address> --inactive <inactive-public-address>`. Candle orientation was independently confirmed for Gate G0 (see [`docs/g0-verification.md`](docs/g0-verification.md)): with `currency=token&token=base`, the close is quote per base. `COINGECKO_ORIENTATION_VERIFIED` is therefore `"true"` by default in `services/worker/wrangler.jsonc`. Each trade must still match the candle's base/quote metadata, and stale or missing candles remain unavailable. Set it to `"false"` to disable benchmarks if a future check finds a mismatch; the Worker then preserves trade evidence without computing a reference. Do not publish keys, raw payloads, or wallet lookup logs.
-2. Configure the Cloudflare production secret from `services/worker`: `npx wrangler secret put COINGECKO_API_KEY --env production`.
-3. From repository root, run `npm run deploy` (runs contract check, typecheck, secret scan, `npm run build`, bundle isolation check, and `npm run deploy:worker`). Pass `-- --sync-secret` if `COINGECKO_API_KEY` in `services/worker/.dev.vars` needs to be re-uploaded to Cloudflare. Deployment uses the explicit `production` environment (`LIVE_ANALYSIS_ENABLED="true"`, `POOL_COMPARISON_ENABLED="true"`); turn off the flags and redeploy if live review or comparison must be disabled.
-4. Cross-check three real rows in Explorer, one available benchmark by hand, and one unavailable benchmark. Verify responsive/keyboard access, attribution, `/api/*` JSON routing, rate limits and Workers Free CPU use. Update the live demo link only after verification.
+[Powered by CoinGecko API](https://www.coingecko.com/en/api/).
