@@ -6,6 +6,22 @@ No wallet connection, no signing, no private keys, no PnL, no trading advice. Ev
 
 **Live demo:** https://solana-swap-review.bee-dev.workers.dev
 
+Built for the Long Tail hackathon, Trading & Financial Markets track (CoinGecko data). All work in this repository, including the full git history, was done from 1 December 2026 onward.
+
+## Screenshots
+
+| Wallet trades | Trade Detail: gap vs prior close |
+|---|---|
+| ![Recent pool trades for a public wallet](docs/media/01-wallet-trades.png) | ![Executed price vs prior pool close, with Explorer proof](docs/media/02-trade-detail.png) |
+
+| Reference unavailable (shown honestly) | Compare Pools: ranked pools |
+|---|---|
+| ![No valid prior candle, so no gap is shown](docs/media/03-unavailable.png) | ![Pools ranked, direction checked from recent swaps](docs/media/04-compare-pools.png) |
+
+Pools left out of a ranking are listed with a reason:
+
+![Pools not compared, each with a plain reason](docs/media/05-compare-reasons.png)
+
 ## What a judge can try
 
 | Flow | What you do | What you see |

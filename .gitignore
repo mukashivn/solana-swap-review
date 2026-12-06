@@ -67,3 +67,7 @@ coverage/
 .wrangler/
 playwright-report/
 test-results/
+
+# local demo recording and vite cache
+demo-video/
+apps/web/.vite/
