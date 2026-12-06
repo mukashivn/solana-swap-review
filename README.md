@@ -53,7 +53,7 @@ The hard part of ranking long-tail pools is knowing which way a pool quotes its 
 
 Quota protection: verdicts are cached per pool (24 h verified, 10 min unverified, 500 entries max, verdict only, never swap data); at most 30 trade reads per rolling minute per Worker isolate; a `429` anywhere in a comparison stops new trade reads for at least 60 seconds. Wallet addresses and transaction signatures in trade data are discarded when parsed and never cached or logged.
 
-The check is controlled by `RUNTIME_DIRECTION_ENABLED` (default `"false"` in deployed config). With it off, behaviour equals the registry-only Compare Pools.
+The check is controlled by `RUNTIME_DIRECTION_ENABLED` (`"true"` in the production environment, `"false"` in the base config). With it off, behaviour equals the registry-only Compare Pools.
 
 ## How it uses Solana
 
@@ -107,7 +107,7 @@ Local files `.dev.vars` and `.env.local` are git-ignored. Never put credentials 
 | `LIVE_ANALYSIS_ENABLED` | `.dev.vars` / `wrangler.jsonc` | `true` allows live CoinGecko calls. |
 | `POOL_COMPARISON_ENABLED` | same | Enables same-pair comparison in Trade Detail. |
 | `PAIR_POOL_COMPARISON_ENABLED` | same | Enables the Compare Pools route and tab. |
-| `RUNTIME_DIRECTION_ENABLED` | same | Enables runtime direction checks. Default `false` when deployed. |
+| `RUNTIME_DIRECTION_ENABLED` | same | Enables runtime direction checks. `true` in production, `false` in the base config. |
 | `COINGECKO_ORIENTATION_VERIFIED` | `wrangler.jsonc` | `true` after candle orientation was verified. `false` disables benchmarks. |
 | `VITE_EXAMPLE_WALLET_ADDRESS` | `apps/web/.env.local` | Optional public example wallet. |
 
@@ -140,7 +140,7 @@ If `docs/openapi.yaml` changes, run `npm run contract:generate` and commit the g
 1. Verify live data: `npm run verify:g0 -- --wallet <active-public-address> --inactive <inactive-public-address>`.
 2. Set the secret from `services/worker`: `npx wrangler secret put COINGECKO_API_KEY --env production`.
 3. From the repository root run `npm run deploy` (contract check, typecheck, secret scan, build, bundle isolation check, deploy). Add `-- --sync-secret` to re-upload the key from `.dev.vars`.
-4. Keep `RUNTIME_DIRECTION_ENABLED="false"` in deployed config until preview checks pass. To turn it on, set `"true"` and redeploy. To roll back, set `"false"` and redeploy, no code change needed.
+4. `RUNTIME_DIRECTION_ENABLED` is `"true"` in the production environment. Live validation (coverage, p95 latency, manual direction cross-check) is still pending. To roll back, set it to `"false"` in `services/worker/wrangler.jsonc` and redeploy, no code change needed.
 5. Cross-check three real rows in Explorer, one available and one unavailable benchmark, keyboard and mobile access, and attribution.
 
 [Powered by CoinGecko API](https://www.coingecko.com/en/api/).

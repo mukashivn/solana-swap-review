@@ -8,5 +8,5 @@ POOL_COMPARISON_ENABLED=true
 # Compare Pools route and tab.
 PAIR_POOL_COMPARISON_ENABLED=true
 # Runtime direction check from recent swaps. Adds up to 3 trade reads per comparison.
-# Deployed config keeps this "false" until preview checks pass; set true for local testing.
-RUNTIME_DIRECTION_ENABLED=false
+# "true" in the production environment. Set false to get registry-only Compare Pools.
+RUNTIME_DIRECTION_ENABLED=true

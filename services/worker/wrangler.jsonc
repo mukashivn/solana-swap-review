@@ -12,7 +12,7 @@
   "env": {
     "production": {
       "name": "solana-swap-review",
-      "vars": { "LIVE_ANALYSIS_ENABLED": "true", "COINGECKO_ORIENTATION_VERIFIED": "true", "POOL_COMPARISON_ENABLED": "true", "PAIR_POOL_COMPARISON_ENABLED": "true", "RUNTIME_DIRECTION_ENABLED": "false" },
+      "vars": { "LIVE_ANALYSIS_ENABLED": "true", "COINGECKO_ORIENTATION_VERIFIED": "true", "POOL_COMPARISON_ENABLED": "true", "PAIR_POOL_COMPARISON_ENABLED": "true", "RUNTIME_DIRECTION_ENABLED": "true" },
       "assets": {
         "directory": "../../apps/web/dist", "binding": "ASSETS",
         "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"]
