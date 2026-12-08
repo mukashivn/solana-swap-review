@@ -4,9 +4,18 @@ Read-only review of long-tail Solana swaps. Paste any public wallet address, see
 
 No wallet connection, no signing, no private keys, no PnL, no trading advice. Every number is a historical, provider-indexed observation, never an executable quote.
 
-**Live demo:** https://solana-swap-review.bee-dev.workers.dev
+**Live demo:** https://solana-swap-review.bee-dev.workers.dev  
+**Demo video (about 1 minute):** https://youtu.be/IRz7plv6psw
 
 Built for the Long Tail hackathon, Trading & Financial Markets track (CoinGecko data). All work in this repository, including the full git history, was done from 1 December 2026 onward.
+
+## Who it is for
+
+**User:** a retail trader who swaps long-tail tokens on Solana pools, where liquidity is thin and prices move between pools.
+
+**Problem:** after a swap, there is no quick way to tell whether the fill was fair, or whether another pool of the same pair was giving a better price at that minute. Explorers show the transaction, not how it compares.
+
+**What this does:** paste a public address and get, for each recent pool trade, the gap in basis points versus the same pool's prior one-minute close. Then compare up to three pools of the same pair. Use it next week to check a trade you just made, or to pick a pool before the next one. It never gives advice and never touches a wallet.
 
 ## Screenshots
 
@@ -25,6 +34,17 @@ Pools left out of a ranking are listed with a reason:
 ![Pools not compared, each with a plain reason](docs/media/05-compare-reasons.png)
 
 ## What a judge can try
+
+### 3-minute tour
+
+No setup needed, use the live demo.
+
+1. Open the demo. On **Review Wallet**, paste `8StkTM9BXnsWwWcbihCL8pUn9xBePvjQfXHqTkNjuyGD` (a very active public wallet, so it nearly always has trades). Up to 30 recent pool trades appear.
+2. Select a trade. **Trade Detail** shows the executed price, the prior one-minute close of the same pool, the gap in bps, and a Solana Explorer link as proof.
+3. Try a few rows. Some show **reference unavailable** with a reason, instead of a made-up number.
+4. Open **Compare Pools**, or jump in from a trade. Pick a pair and a 15 or 60 minute window. Pools are ranked, and pools left out are listed with a reason.
+
+If the example wallet has no trades in the last seven days, use any active public Solana address.
 
 | Flow | What you do | What you see |
 |---|---|---|
@@ -75,11 +95,17 @@ The check is controlled by `RUNTIME_DIRECTION_ENABLED` (`"true"` in the producti
 
 ## How it uses Solana
 
-- **Input:** a public, 32-byte Base58 account address. Nothing else: no keys, no wallet adapter.
-- **Identity by mint:** tokens are matched by mint address, never by symbol. Pool metadata must report the same base and quote mints as the trade, or the benchmark is refused.
-- **Evidence:** each row keeps its transaction signature, pool address and original mints. Signatures link to [Solana Explorer](https://explorer.solana.com/). One transaction may hold several pool-trade rows, each inspectable separately.
-- **Data source:** indexed pool trades from CoinGecko onchain data. The app does not call a Solana RPC node and does not read transactions itself. Coverage is "what the provider indexed", not a complete history.
+Solana is the subject of the product, not decoration. The app reviews onchain swaps made by Solana accounts in Solana DEX pools.
+
+- **Input is a Solana account:** a public, 32-byte Base58 address, validated before any call. Nothing else: no keys, no wallet adapter, no signing.
+- **Onchain swaps as data:** each row is a pool swap that happened onchain, with its transaction signature, pool address and token mints kept as evidence.
+- **Identity by mint:** tokens are matched by Solana mint address, never by symbol, because long-tail symbols collide. Pool metadata must report the same base and quote mints as the trade, or the benchmark is refused.
+- **Native amounts:** prices come from exact on-chain token amounts and decimals, using exact decimal math.
+- **Verifiable:** signatures link to [Solana Explorer](https://explorer.solana.com/). One transaction may hold several pool-trade rows, each inspectable separately.
+- **Multi-DEX:** Compare Pools works across Solana pools from different DEXes (for example Orca and PancakeSwap V3 Solana), as reported by the provider.
 - **Wrapped SOL:** SOL appears as the wrapped SOL mint `So111...112`.
+
+Scope, stated plainly: trades and pools come from CoinGecko's indexed onchain data. The app does not call a Solana RPC node and does not parse transactions itself. Coverage is "what the provider indexed", not a complete history.
 
 ### Benchmark method
 
